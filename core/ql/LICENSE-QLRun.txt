@@ -1,6 +1,6 @@
 The files in this folder other than ql.js and ql-media.js are from QLRun,
 https://github.com/josef-jelinek/QLRun (commit 4eaf08c, 2026-10-04), vendored
-unchanged except for a header line in each and listRoot() added at the end of
+unchanged except for a header line in each and listRoot() and addFile() added at the end of
 disk.js. QLRun's licence:
 
 MIT License

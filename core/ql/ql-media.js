@@ -53,6 +53,36 @@ export function mdvDirectory(bytes) {
     return { medium, files };
 }
 
+// A loose QL file as emulators keep one on a PC: "]!QDOS File Header", a
+// zero byte, the header's length in words, then QDOS header bytes 4-13
+// (access, type, dataspace, extra) and maybe more; the file after it.
+// { data, info } (info null: no such header, a plain file)
+const QDOS_MAGIC = ']!QDOS File Header';
+export function qdosFile(bytes) {
+    let ok = bytes.length >= 30;
+    for (let i = 0; ok && i < 18; i++) ok = bytes[i] === QDOS_MAGIC.charCodeAt(i);
+    if (!ok) return { data: bytes, info: null };
+    const len = Math.max(bytes[19] * 2, 30);
+    return { data: bytes.subarray(len), info: new Uint8Array(bytes.subarray(20, 30)) };
+}
+export const hasQdosHeader = (bytes) => qdosFile(bytes).info !== null;
+
+// A hard disk (QLWA, for WIN1_) holding loose files: [{name, data}], each
+// with its QDOS header if it has one ("dir/name" is saved as dir_name).
+// The image, or null when they do not fit (16 MB at most)
+export function winOfFiles(files) {
+    const total = files.reduce((n, f) => n + f.data.length + 64 + 2048, 0);
+    const sectors = Math.min(Math.max(2048, Math.ceil(total * 1.25 / 512) + 256), disk.maxReportedSectors);
+    const d = disk.create();
+    disk.insertBlankHardDisk(d.win, sectors, 'files.win');
+    for (const f of files) {
+        const { data, info } = qdosFile(f.data);
+        const name = f.name.replace(/[\\/]/g, '_').slice(-36);
+        if (!disk.addFile(d.win, name, data, info)) return null;
+    }
+    return disk.save(d.win).bytes;
+}
+
 // The files at the root of a floppy or hard disk image (QL5A/QL5B, QLWA)
 export function diskDirectory(kind, bytes) {
     const d = disk.create();

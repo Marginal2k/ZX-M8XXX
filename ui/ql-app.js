@@ -9,7 +9,7 @@
 // cartridge is read at the tape's speed, and a program takes a minute or two.
 
 import { QL, FB_W, FB_H } from '../core/ql/ql.js';
-import { mdvDirectory, diskDirectory, launchCommand } from '../core/ql/ql-media.js';
+import { mdvDirectory, diskDirectory, launchCommand, winOfFiles, hasQdosHeader } from '../core/ql/ql-media.js';
 import { orderDisks, diskLabel } from '../core/disk-set.js';
 import { ZipLoader } from '../core/loaders/zip.js';
 
@@ -267,9 +267,23 @@ export async function createQlApp(o) {
         try {
             let data = new Uint8Array(await file.arrayBuffer()), name = file.name || 'medium';
             let items = null;
+            // loose QL files (a zip of them, or one with its QDOS header):
+            // a hard disk is made of them for WIN1_
+            const loose = (list) => {
+                const fl = list.filter(f => !f.name.endsWith('/') && f.data.byteLength > 0)
+                    .map(f => ({ name: f.name.replace(/^\/+/, ''), data: new Uint8Array(f.data) }));
+                const img = fl.length ? winOfFiles(fl) : null;
+                if (!img) throw new Error('these files do not make a QL hard disk');
+                return img;
+            };
             if (ZipLoader.isZip(data)) {
-                const files = (await ZipLoader.extract(data)).filter(f => isQlMediaName(f.name));
-                if (!files.length) throw new Error('no QL medium (.mdv, .img, .win) in the ZIP');
+                const all = await ZipLoader.extract(data);
+                const files = all.filter(f => isQlMediaName(f.name));
+                if (!files.length) {
+                    data = loose(all);
+                    name = name.replace(/\.zip$/i, '') + '.win';
+                    files.push({ name, data });
+                }
                 const want = prefer.split(/[\\/]/).pop().toLowerCase();
                 let f = files.find(x => x.name.split('/').pop().toLowerCase() === want);
                 const sameKind = files.filter(x => kindOf(x.name) === kindOf((f || files[0]).name));
@@ -279,7 +293,9 @@ export async function createQlApp(o) {
                 f = f || (items ? items[0] : files[0]);
                 data = new Uint8Array(f.data); name = f.name;
             } else if (!isQlMediaName(name)) {
-                throw new Error('not a QL medium (.mdv, .img, .win, or a .zip of them)');
+                if (!hasQdosHeader(data)) throw new Error('not a QL medium (.mdv, .img, .win, a .zip of them or of QL files)');
+                data = loose([{ name, data }]);
+                name += '.win';
             }
             const kind = kindOf(name);
             if (drive === 0) {

@@ -28,7 +28,7 @@ export function isQlRelease(opts = {}) {
     const codes = (opts.hardware || []).map(c => String(c).toLowerCase());
     if (codes.includes('sinclairql')) return true;
     const name = (opts.fileName || opts.url || '').toLowerCase().split(/[?#]/)[0];
-    return /\.mdv(\.zip)?$/.test(name);
+    return /\.(mdv|win)(\.zip)?$/.test(name);
 }
 
 export async function createQlPlayer(container, opts = {}) {

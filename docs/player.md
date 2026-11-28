@@ -212,7 +212,7 @@ The returned object has `sam` (the machine) in place of `spectrum`, and
 ## Sinclair QL
 
 A release whose hardware list has `sinclairql` (zxart.ee's code), or
-`machine=ql`, or a `.mdv` / `.mdv.zip` file, is played by the QL's own core
+`machine=ql`, or a `.mdv` / `.win` file (or one in a `.zip` named so), is played by the QL's own core
 (`core/ql/`, QLRun's, run by `ui/ql-player.js`). Same options, bar and
 methods as the Spectrum player. An `.img` with no codes is not taken for a
 QL floppy, as it may be anything.
@@ -220,6 +220,8 @@ QL floppy, as it may be anything.
 - A cartridge (QLAY `.mdv`) goes into MDV1_, a floppy (QL5A/QL5B `.img`)
   into FLP1_, a hard disk (QLWA `.win`) into WIN1_; also in a zip (`launch`
   picks the file in it, or the file on the medium to start).
+- A zip of loose QL files (with their `]!QDOS File Header`, as sQLux and
+  QPC keep them, or without) becomes a hard disk in WIN1_.
 - F1 is pressed at the start screen. A cartridge with `boot` on it starts by
   itself; else what starts it is typed: `LRUN flp1_boot`, `LRUN mdv1_x_bas`
   (the one BASIC program), `EXEC mdv1_x` (the one program), as

@@ -24,7 +24,7 @@
         // run the ROM need roms/ql-js.rom (not in the repository); without it
         // they are reported as skipped, not failed.
         import { QL, FB_W } from '../core/ql/ql.js';
-        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv } from '../core/ql/ql-media.js';
+        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv, qdosFile, winOfFiles } from '../core/ql/ql-media.js';
         import * as disk from '../core/ql/disk.js';
         import { isQlRelease } from '../ui/ql-player.js';
         import { isSamRelease } from '../ui/sam-player.js';
@@ -95,6 +95,23 @@
             assert(img.length === 737280, 'a DD floppy is 720K', img.length);
             const dir = diskDirectory('flp', img);
             assert(dir && dir.files.length === 0, 'a blank floppy has no files');
+        }
+
+        // ---------------------------------------------------------------
+        section('Loose QL files make a hard disk');
+        {
+            // "]!QDOS File Header", 0, 15 words, access 0, type 1, dataspace 8192, extra 0
+            const head = [...']!QDOS File Header'].map(c => c.charCodeAt(0)).concat([0, 15, 0, 1, 0, 0, 0x20, 0, 0, 0, 0, 0]);
+            const prog = new Uint8Array([...head, 0x4E, 0x75, 1, 2, 3]);
+            const f = qdosFile(prog);
+            assert(f.info && f.info[1] === 1 && f.data.length === 5, 'the header is read off: type 1, 5 bytes left');
+            assert(qdosFile(new Uint8Array([1, 2, 3])).info === null, 'a plain file has none');
+            const img = winOfFiles([{ name: 'game', data: prog }, { name: 'dir/level_dat', data: new Uint8Array(3000) }]);
+            const dir = img && diskDirectory('win', img);
+            const g = dir && dir.files.find(x => x.name === 'game');
+            assert(g && g.type === 1 && g.length === 5, 'game is on it, a program of 5 bytes', JSON.stringify(dir && dir.files));
+            assert(dir && dir.files.some(x => x.name === 'dir_level_dat' && x.length === 3000), 'dir/level_dat is dir_level_dat');
+            assert(launchCommand('win1_', dir.files) === 'EXEC win1_game', 'and EXEC win1_game starts it');
         }
 
         // ---------------------------------------------------------------

@@ -19,11 +19,13 @@ FLP1_ / WIN1_ host drivers (`disk.js`, `fdd.js`, `hdd.js`), the mice
   screen), text typed in (`type()`; it waits while a microdrive turns, as
   keys pressed then are lost on the machine too), mouse, QSound.
 - `ql-media.js` — a QLAY cartridge's directory, a floppy's or hard disk's
-  (QLRun's `disk.js`, `listRoot()`), and what to type to start one.
+  (QLRun's `disk.js`, `listRoot()`), what to type to start one, and a hard
+  disk made of loose files (`winOfFiles()`, with `disk.js`'s `addFile()`;
+  a file's `]!QDOS File Header` gives its type and dataspace).
 - `ui/ql-app.js` — the page and the player: screen 4:3 (each QL pixel 2 x 3
   on a 1024 x 768 canvas), the loop (fast while a microdrive turns), media
-  (`.mdv`, `.img`, `.win`, a `.zip` of them; several make a set to swap with
-  ◀ ▶), settings kept in `localStorage` (`zxm8-ql-*`).
+  (`.mdv`, `.img`, `.win`, a `.zip` of them or of loose QL files; several
+  make a set to swap with ◀ ▶), settings kept in `localStorage` (`zxm8-ql-*`).
 - `ui/ql-player.js` — the embeddable player's QL (docs/player.md).
 
 ## ROMs

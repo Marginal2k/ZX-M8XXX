@@ -2732,3 +2732,41 @@ export function listRoot(state) {
     }
     return files;
 }
+
+// ZX-M8XXX addition: put a file on the mounted image as QDOS would save it,
+// for a page that makes a medium of loose files. `info` is QDOS header
+// bytes 4-13 (access, type, dataspace, extra), or null for a plain file.
+// False when the medium is full or the name is taken.
+/**
+ * @param {State} state
+ * @param {string} name
+ * @param {Uint8Array} data
+ * @param {Uint8Array | null} info
+ * @returns {boolean}
+ */
+export function addFile(state, name, data, info) {
+    if (!state.inserted || findFile(state, name.toUpperCase(), false) !== null) {
+        return false;
+    }
+    // QDOS dates count seconds from 1961
+    const now = (Math.floor(Date.now() / 1000) + 283996800) >>> 0;
+    const file = createFile(state, name, now);
+    if (file === null) {
+        return false;
+    }
+    const channel = /** @type {Channel} */ (/** @type {unknown} */ ({
+        file,
+        position: fileHeaderSize,
+        eof: fileHeaderSize,
+        cursor: {cluster: file.file, index: 0},
+        cursorCuts: state.chainCuts,
+    }));
+    if (writeFileBytes(state, channel, data, 0, data.length) !== 0) {
+        return false;
+    }
+    const header = fileHeader(state, file);
+    if (info !== null && header >= 0) {
+        state.image.set(info.subarray(0, 10), header + 4);
+    }
+    return true;
+}
