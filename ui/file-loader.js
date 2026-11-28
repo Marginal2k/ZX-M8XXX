@@ -5,6 +5,7 @@ import { DSKLoader } from '../core/fdc.js';
 import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { Fdd3000 } from '../core/fdd3000.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
+import { createDiskSet, setFiles } from './disk-set-ui.js';
 
 export function initFileLoader({
     getSpectrum,
@@ -276,6 +277,68 @@ export function initFileLoader({
         return parseInt(sel.value, 10) || 0;
     }
 
+    // A set of disks for the first drive (ui/disk-set-ui.js): a ZIP with more
+    // than one disk image of the machine's format, or several disks chosen or
+    // dropped at once. Its first, in the names' order, is booted as a single
+    // disk would be; Prev / Next Disk under the screen swap the disk in drive A
+    // without a reset, and a disk written to keeps what was written.
+    const diskSetBox = document.getElementById('diskSet');
+    const diskSetLabel = document.getElementById('diskSetLabel');
+    const diskSet = createDiskSet({
+        getSpectrum,
+        onChange: (s) => {
+            if (diskSetBox) diskSetBox.style.display = s.active ? 'inline-flex' : 'none';
+            if (diskSetLabel) { diskSetLabel.textContent = s.label(); diskSetLabel.title = s.title(); }
+        }
+    });
+
+    // The disk extensions of each system this machine has, the selected one first
+    function setSystems() {
+        const active = getActiveDiskSystem();
+        if (!active) return [];
+        return [active, ...getAvailableDiskSystems().filter(s => s.id !== active.id)].map(diskTypesFor);
+    }
+
+    // files: Files, or ZIP entries ({ name, data }). True when they made a set
+    // (and its first disk went in); false leaves them to the usual path.
+    async function loadDiskSet(files) {
+        const disks = setFiles([...files], setSystems());
+        if (disks.length < 2) return false;
+        const read = await Promise.all(disks.map(async f => ({
+            name: f.name, data: f.data || new Uint8Array(await f.arrayBuffer())
+        })));
+        const first = diskSet.make(read);
+        let result;
+        try {
+            result = await getSpectrum().loadFile(diskSet.fileFor(0), 0);
+        } catch (e) {
+            diskSet.clear();
+            throw e;
+        }
+        if (result.needsMachineSwitch) diskSet.clear();
+        else diskSet.inserted(result);
+        updateCanvasSize();
+        if (result.diskInserted) handleDiskInserted(result, first.loadName);
+        else handleLoadResult(result, first.loadName);
+        return true;
+    }
+
+    async function swapDisk(step) {
+        if (!diskSet.active) return;
+        try {
+            const result = await diskSet.swap(diskSet.index + step);
+            handleDiskOnlyInserted(result, diskSet.current.loadName);
+        } catch (e) {
+            showMessage('Failed to load: ' + e.message, 'error');
+        }
+        const screenCanvas = document.getElementById('screen');
+        if (screenCanvas) screenCanvas.focus({ preventScroll: true });
+    }
+    const btnDiskPrev = document.getElementById('btnDiskPrev');
+    const btnDiskNext = document.getElementById('btnDiskNext');
+    if (btnDiskPrev) btnDiskPrev.addEventListener('click', () => swapDisk(-1));
+    if (btnDiskNext) btnDiskNext.addEventListener('click', () => swapDisk(1));
+
     // Handle loaded result (shared between file input and ZIP selection)
     function handleLoadResult(result, fileName) {
         const spectrum = getSpectrum();
@@ -299,6 +362,7 @@ export function initFileLoader({
         // Update media indicators based on result type
         if (result.diskInserted || result.diskFile) {
             const drv = result._driveIndex || 0;
+            if (result.diskInserted) diskSet.noteInserted(drv, fileName);
             // Anything not named here lands on 'beta', so a new disk system has
             // to be added or its disk is catalogued as somebody else's
             const ctrl = result.isDSK ? 'fdc'
@@ -720,15 +784,20 @@ export function initFileLoader({
         }
 
         try {
+            // several disks chosen at once: a set for drive A
+            if (e.target.files.length > 1 && await loadDiskSet(e.target.files)) {
+                fileInput.value = '';
+                return;
+            }
             const driveIndex = getSelectedDriveIndex();
             const result = await spectrum.loadFile(file, driveIndex);
 
             // Update canvas sizes after loading (machine type change may affect dimensions)
             updateCanvasSize();
 
-            // Check if ZIP needs file selection
+            // Check if ZIP needs file selection (more than one disk: a set)
             if (result.needsSelection) {
-                showZipSelection(result, file.name);
+                if (!await loadDiskSet(result._zipFiles)) showZipSelection(result, file.name);
             } else if (result.diskInserted) {
                 // Handle disk image with machine switch if needed
                 handleDiskInserted(result, file.name);
@@ -806,15 +875,18 @@ export function initFileLoader({
                     return;
                 }
 
+                // several disks dropped at once: a set for drive A
+                if (e.dataTransfer.files.length > 1 && await loadDiskSet(e.dataTransfer.files)) return;
+
                 const driveIndex = getSelectedDriveIndex();
                 const result = await spectrum.loadFile(file, driveIndex);
 
                 // Update canvas sizes after loading (machine type change may affect dimensions)
                 updateCanvasSize();
 
-                // Check if ZIP needs file selection
+                // Check if ZIP needs file selection (more than one disk: a set)
                 if (result.needsSelection) {
-                    showZipSelection(result, file.name);
+                    if (!await loadDiskSet(result._zipFiles)) showZipSelection(result, file.name);
                 } else if (result.diskInserted) {
                     // Handle disk image with machine switch if needed
                     handleDiskInserted(result, file.name);
@@ -995,6 +1067,7 @@ export function initFileLoader({
         }
 
         const drv = result._driveIndex || 0;
+        diskSet.noteInserted(drv, fileName);
         const ctrl = result.isDSK ? 'fdc'
             : result.diskType === 'mdr' ? 'if1'
             : result.diskType === 'mgt' ? 'plusd'
@@ -1087,6 +1160,8 @@ export function initFileLoader({
         updateDriveSelector,
         getSelectedDriveIndex,
         getAvailableDiskSystems,
-        showZipSelection
+        showZipSelection,
+        diskSet,
+        loadDiskSet
     };
 }

@@ -1245,6 +1245,95 @@
                        'the sentinel at 40000 is ' + sp.memory.read(40000) + ', not 123');
             }
 
+            section('Disk sets — a TOSEC zip in drive A, Prev / Next Disk');
+            {
+                // A zip with two disks makes a set; the buttons under the screen
+                // swap the disk in drive A with no reset, and what was written to
+                // a disk is still on it when it comes round again.
+                const { TRDLoader } = await import('../core/loaders.js');
+                const { createZip } = await import('../core/gif-zip.js');
+                const { setFiles, diskController } = await import('../ui/disk-set-ui.js');
+
+                assert(setFiles([{ name: 'a.trd' }, { name: 'b.mgt' }, { name: 'c.scl' }], [['trd', 'scl']]).length === 2,
+                       'setFiles: the disks of the machine\'s format, by extension');
+                assert(setFiles([{ name: 'a.trd' }, { name: 'b.mgt' }], [['trd', 'scl'], ['mgt']]).length === 0,
+                       '  one disk of each system is no set');
+                assert(diskController({ isDSK: true }) === 'fdc' && diskController({ diskType: 'scl' }) === 'beta',
+                       'diskController names the controller a disk went to');
+
+                await w.zxDebug.ready({ machine: 'pentagon' });
+                sp.stop();
+                allInterfacesOff();
+                sp.updateBetaDiskPagingFlag();
+                const d = w.document;
+                const ds = w.zxDiskSet;
+                const box = d.getElementById('diskSet');
+                const label = d.getElementById('diskSetLabel');
+                const input = d.getElementById('fileInput');
+                const auto = d.getElementById('chkAutoLoad');
+                const autoWas = auto.checked;
+                auto.checked = false;          // insert only: the boot is the single-disk path's
+                assert(!!ds && box && box.style.display === 'none', 'no set: no ◀ Disk / Disk ▶');
+
+                const choose = (files) => {
+                    const dt = new w.DataTransfer();
+                    for (const [name, data] of files) dt.items.add(new w.File([data], name));
+                    input.files = dt.files;
+                    input.dispatchEvent(new w.Event('change', { bubbles: true }));
+                };
+                const d1 = TRDLoader.buildTRD([], 'DISK1'), d2 = TRDLoader.buildTRD([], 'DISK2');
+                const zip = createZip([
+                    { name: 'NetWalk (1998) (Disk 2 of 2).trd', data: d2 },
+                    { name: 'NetWalk (1998) (Disk 1 of 2).trd', data: d1 },
+                ]);
+                choose([['NetWalk (1998).zip', zip]]);
+                await until(() => ds.active, 200);
+                const inA = () => (sp.loadedBetaDisks[0] || {}).name || '';
+                assert(ds.active && ds.names.join('|') === 'NetWalk (1998) (Disk 1 of 2).trd|NetWalk (1998) (Disk 2 of 2).trd',
+                       'a zip with two disks is a set, in its (Disk N of M) order', ds.names.join('|'));
+                assert(/Disk 1 of 2/.test(inA()), '  and its first is in drive A', inA());
+                assert(box.style.display === 'inline-flex' && label.textContent === '1/2 Disk 1 of 2',
+                       '  the buttons show, with where it is in the set', label.textContent);
+
+                // something written to disk 1 (a sector far from the catalogue)
+                const OFF = 0x10000;
+                sp.betaDisk.drives[0].diskData[OFF] = 0xA5;
+                sp.betaDisk.drives[0].modified = true;
+                let resets = 0;
+                const realReset = sp.reset;
+                sp.reset = function (...a) { resets++; return realReset.apply(this, a); };
+                const next = d.getElementById('btnDiskNext'), prev = d.getElementById('btnDiskPrev');
+
+                next.click();
+                await until(() => ds.index === 1, 200);
+                assert(/Disk 2 of 2/.test(inA()) && label.textContent === '2/2 Disk 2 of 2',
+                       'Disk ▶ puts disk 2 into drive A', inA());
+                assert(sp.betaDisk.drives[0].diskData[OFF] !== 0xA5, '  disk 2 as it was');
+                next.click();
+                await until(() => ds.index === 0, 200);
+                assert(/Disk 1 of 2/.test(inA()), 'Disk ▶ again: round to disk 1', inA());
+                assert(sp.betaDisk.drives[0].diskData[OFF] === 0xA5, '  with what was written to it still there');
+                prev.click();
+                await until(() => ds.index === 1, 200);
+                assert(/Disk 2 of 2/.test(inA()), '◀ Disk: back to disk 2', inA());
+                assert(resets === 0, 'no swap resets the machine', resets + ' resets');
+                sp.reset = realReset;
+
+                // several disks chosen at once: a set too
+                choose([['game s10.trd', d2], ['game s2.trd', d1]]);
+                await until(() => ds.active && ds.names[0] === 'game s2.trd', 200);
+                assert(ds.names.join('|') === 'game s2.trd|game s10.trd' && /s2/.test(inA()),
+                       'several disks chosen at once: a set, s2 before s10', ds.names.join('|'));
+
+                // one disk, the usual way: the set is over
+                choose([['other.trd', d1]]);
+                await until(() => !ds.active, 200);
+                assert(!ds.active && box.style.display === 'none' && inA() === 'other.trd',
+                       'another disk into drive A ends the set and hides the buttons', inA());
+                auto.checked = autoWas;
+                sp.stop();
+            }
+
             log('');
             log(failed === 0 ? 'ALL PASSED' : failed + ' FAILED',
                 failed === 0 ? 'pass' : 'fail');
