@@ -12,7 +12,7 @@
 //       fileName: 'game.zip',            // when the URL does not end in it
 //       launchFilePath: 'GAME.TRD',      // the file in the archive to run
 //       hardware: ['pentagon128', 'ts'], // zxart hardware codes
-//       machine: 'pentagon',             // override the machine (core/machines.js id, or samcoupe)
+//       machine: 'pentagon',             // override the machine (core/machines.js id, samcoupe or ql)
 //       romBase: 'roms/',                // where the ROMs are served
 //       onStatus: (text, kind) => {},    // kind: 'info' | 'error' | 'ready'
 //   });
@@ -37,6 +37,7 @@ import { OPDLoader } from '../core/loaders/disk-opus.js';
 import { hasPlusDSystem, addPlusDSystem, addMgtFile, mgtBasicFile } from '../core/mgt-sys.js';
 import { trdHasBootFile, extractBootFile, isHobetaFile, extractBootFromHobeta, injectBootIntoTrd } from '../core/trd-boot.js';
 import { isSamRelease, createSamPlayer } from './sam-player.js';
+import { isQlRelease, createQlPlayer } from './ql-player.js';
 
 const ICON = { reset: '⟲', sound: '🔊', mute: '🔇', full: '⛶', joy: '🎮', keys: '⌨' };
 
@@ -52,6 +53,10 @@ export async function create(container, opts = {}) {
     // the same options, the same bar, the same methods
     if (isSamRelease({ ...opts, fileName: opts.fileName || nameFromUrl(opts.url || '') })) {
         return createSamPlayer(container, opts);
+    }
+    // A Sinclair QL release likewise, by QLRun's core (ui/ql-player.js)
+    if (isQlRelease({ ...opts, fileName: opts.fileName || nameFromUrl(opts.url || '') })) {
+        return createQlPlayer(container, opts);
     }
     const status = (text, kind = 'info') => {
         msg.textContent = kind === 'ready' ? '' : text;

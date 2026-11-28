@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Sinclair QL Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .note { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+    </style>
+</head>
+<body>
+    <h2>Sinclair QL Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+
+    <script type="module">
+        // The QL page's core (core/ql/: QLRun's machine and our wrapper), the
+        // media it reads and how the player picks a QL release. The parts that
+        // run the ROM need roms/ql-js.rom (not in the repository); without it
+        // they are reported as skipped, not failed.
+        import { QL, FB_W } from '../core/ql/ql.js';
+        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv } from '../core/ql/ql-media.js';
+        import * as disk from '../core/ql/disk.js';
+        import { isQlRelease } from '../ui/ql-player.js';
+        import { isSamRelease } from '../ui/sam-player.js';
+
+        const TEST_VERSION = '1.0.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div');
+            d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}`;
+        }
+
+        // ---------------------------------------------------------------
+        section('The player picks the QL');
+        {
+            assert(isQlRelease({ hardware: ['sinclairql'] }), 'zxart\'s sinclairql');
+            assert(isQlRelease({ hardware: ['sinclairql', 'microdrivezx'] }), 'sinclairql with other codes');
+            assert(isQlRelease({ machine: 'ql' }), 'machine=ql');
+            assert(isQlRelease({ url: '/releasefile/id:1/Connect4.mdv.zip' }), 'a .mdv.zip by its name');
+            assert(isQlRelease({ fileName: 'game.mdv' }), 'a .mdv by its name');
+            assert(!isQlRelease({ hardware: ['zx48'], fileName: 'game.tap' }), 'a Spectrum tape is not');
+            assert(!isQlRelease({ fileName: 'game.img' }), 'an .img alone is not (it could be anything)');
+            assert(!isQlRelease({ hardware: ['samcoupe'] }) && isSamRelease({ hardware: ['samcoupe'] }), 'the SAM stays the SAM\'s');
+        }
+
+        // ---------------------------------------------------------------
+        section('What to start');
+        {
+            const f = (name, type = 0) => ({ name, type, length: 100 });
+            assert(launchCommand('mdv1_', [f('BOOT'), f('game_bas')]) === '', 'mdv1_boot starts by itself');
+            assert(launchCommand('flp1_', [f('boot'), f('game')]) === 'LRUN flp1_boot', 'a floppy\'s boot is LRUN');
+            assert(launchCommand('mdv1_', [f('connect4_bas')]) === 'LRUN mdv1_connect4_bas', 'the one BASIC program');
+            assert(launchCommand('mdv1_', [f('pic_scr'), f('game', 1)]) === 'EXEC mdv1_game', 'else the program to EXEC');
+            assert(launchCommand('mdv1_', [f('a_bas'), f('b', 1)], 'mdv1_b') === 'EXEC mdv1_b', 'the release\'s launch file first');
+            assert(launchCommand('mdv1_', [f('etch_bas'), f('sirclive_sc4')]) === 'LRUN mdv1_etch_bas', 'data files are not started');
+            assert(launchCommand('mdv1_', [f('screen_scr')]) === '', 'nothing to start: nothing typed');
+            assert(!isQlayMdv(new Uint8Array(686 * 3 + 1)), 'not a whole number of QLAY sectors');
+        }
+
+        // ---------------------------------------------------------------
+        section('Typing');
+        {
+            const q = new QL();
+            const keys = [];
+            q.key = (code, down) => { keys.push((down ? '+' : '-') + code); return true; };
+            q.type('Ab_\n');
+            for (let i = 0; i < 80; i++) q._tickType();
+            const s = keys.join(' ');
+            assert(s.startsWith('+ShiftLeft +KeyA -KeyA -ShiftLeft +KeyB -KeyB +ShiftLeft +Minus -Minus -ShiftLeft +Enter -Enter'),
+                'A is SHIFT+A, b is B, _ is SHIFT+-, a newline ENTER', s);
+            assert(!q.typing, 'all typed');
+        }
+
+        // ---------------------------------------------------------------
+        section('Floppy directory (QLRun\'s disk.js)');
+        {
+            const d = disk.create();
+            disk.insertBlankFloppy(d.flp, false, 't.img');
+            const img = disk.save(d.flp).bytes;
+            assert(img.length === 737280, 'a DD floppy is 720K', img.length);
+            const dir = diskDirectory('flp', img);
+            assert(dir && dir.files.length === 0, 'a blank floppy has no files');
+        }
+
+        // ---------------------------------------------------------------
+        let rom = null;
+        try { const r = await fetch('../roms/ql-js.rom'); if (r.ok) rom = new Uint8Array(await r.arrayBuffer()); } catch (e) { /* none */ }
+        const at = (q, x, y) => q.m.pixels[y * FB_W + x] & 7;
+        const run = (q, n, until = null) => { for (let i = 0; i < n; i++) { q.runFrame(); if (until && until()) return i; } return n; };
+        if (!rom) {
+            log('  (roms/ql-js.rom is missing: the ROM tests are skipped)', 'note');
+        } else {
+            section('Booting the JS ROM');
+            {
+                const q = new QL();
+                assert(q.loadRom(rom) === null, 'the 48K ROM goes in');
+                q.reset();
+                run(q, 1000, () => q.promptShown());
+                assert(q.promptShown(), 'F1 monitor / F2 TV is asked');
+                run(q, 300, () => q.bootStage === 'off');
+                assert(q.bootStage === 'off' && !q.promptShown(), 'F1 is pressed for the user');
+                // BASIC: the screen's #1 goes green
+                q.type('PAPER 4: CLS\n');
+                run(q, 300, () => !q.typing && at(q, 400, 100) === 4);
+                assert(at(q, 400, 100) === 4, 'typed BASIC runs: PAPER 4: CLS', at(q, 400, 100));
+            }
+
+            section('A microdrive: FORMAT, SAVE, LRUN');
+            {
+                const q = new QL();
+                q.loadRom(rom);
+                q.m && (await import('../core/ql/machine.js')).insertBlankMdv(q.m, 0, 'blank.mdv');
+                q.reset();
+                q.type('FORMAT mdv1_test\n10 PAPER 2: CLS\nSAVE mdv1_red_bas\n', 25);
+                run(q, 30000, () => !q.typing && !q.microdriveBusy && q.frames > 2000 && mdvDirectory(q.saveMdv(0).bytes)?.files.length);
+                run(q, 100);
+                const img = q.saveMdv(0).bytes;
+                const dir = mdvDirectory(img);
+                assert(dir && dir.medium === 'test', 'formatted as "test"', dir && dir.medium);
+                assert(dir && dir.files.some(f => f.name === 'red_bas'), 'red_bas is in its directory', JSON.stringify(dir && dir.files));
+                const cmd = launchCommand('mdv1_', dir ? dir.files : []);
+                assert(cmd === 'LRUN mdv1_red_bas', 'and is what starts it', cmd);
+                // the cartridge again, as a release: it starts and paints #1 red
+                const q2 = new QL();
+                q2.loadRom(rom);
+                q2.insertMdv(0, img, 'test.mdv');
+                q2.reset();
+                q2.type(cmd + '\n', 25);
+                run(q2, 30000, () => !q2.typing && at(q2, 400, 100) === 2);
+                assert(at(q2, 400, 100) === 2, 'LRUN mdv1_red_bas runs it', q2.frames);
+            }
+
+            section('A floppy: FORMAT, SAVE, LRUN flp1_boot');
+            {
+                const q = new QL();
+                q.loadRom(rom);
+                q.setRamKb(640);
+                const d = disk.create();
+                disk.insertBlankFloppy(d.flp, false, 'blank.img');
+                q.insertDisk('flp', disk.save(d.flp).bytes, 'blank.img');
+                q.reset();
+                q.type('10 PAPER 4: CLS\nSAVE flp1_boot\n', 25);
+                run(q, 3000, () => !q.typing && diskDirectory('flp', q.saveDisk('flp').bytes)?.files.length);
+                run(q, 50);
+                const img = q.saveDisk('flp').bytes;
+                const dir = diskDirectory('flp', img);
+                assert(dir && dir.files.some(f => f.name.toLowerCase() === 'boot'), 'boot is on the floppy', JSON.stringify(dir && dir.files));
+                const cmd = launchCommand('flp1_', dir ? dir.files : []);
+                assert(cmd === 'LRUN flp1_boot', 'LRUN flp1_boot starts it', cmd);
+                const q2 = new QL();
+                q2.loadRom(rom);
+                q2.setRamKb(640);
+                q2.insertDisk('flp', img, 'x.img');
+                q2.reset();
+                q2.type(cmd + '\n', 25);
+                run(q2, 3000, () => !q2.typing && at(q2, 400, 100) === 4);
+                assert(at(q2, 400, 100) === 4, 'and it runs', q2.frames);
+            }
+        }
+
+        summaryEl.innerHTML += failed ? '' : ' — all passed';
+        window.testResults = { passed, failed };
+    </script>
+</body>
+</html>

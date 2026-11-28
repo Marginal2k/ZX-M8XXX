@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
+    <title>ZX-M8XXX Sinclair QL</title>
+    <!--
+      The Sinclair QL: a machine of its own, on its own page. The machine is
+      QLRun's (core/ql/, MIT, Josef Jelinek), run by ui/ql-app.js; the look is
+      the main page's (css/app.css). A player for now: no debugger yet.
+    -->
+    <link rel="stylesheet" href="css/app.css">
+    <style>
+        .top-bar .ql-title { font-weight: 600; margin-right: 8px; color: var(--cyan); }
+        .top-bar label.btn-like { display: inline-flex; align-items: center; cursor: pointer; }
+        .top-bar .opt { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
+        #screen { width: var(--zw, 1024px); height: var(--zh, 768px); outline: none; image-rendering: pixelated; }
+        .ql-keys { color: var(--text-secondary); font-size: 11px; line-height: 1.5; max-width: 1024px; margin-top: 6px; }
+        .status #status { color: var(--cyan); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="top-bar">
+            <span class="ql-title">Sinclair QL</span>
+            <label class="btn-like toolbar-select" title="Open a microdrive cartridge (QLAY .mdv, also in a .zip) into MDV1_ and start it; a floppy (.img) or a hard disk (.win) goes to FLP1_ / WIN1_. Several at once (or a zip of them) make a set to swap with the ◀ ▶ under the screen">Open…<input type="file" id="fileMdv1" multiple hidden></label>
+            <label class="btn-like toolbar-select" title="Put a cartridge into MDV2_ (nothing is started)">MDV2…<input type="file" id="fileMdv2" hidden></label>
+            <button id="btnSave" class="toolbar-select" title="Save the medium the program started from, with what was written to it">Save</button>
+            <span class="opt" title="The system ROM (in roms/: ql-js.rom, ql-jsu.rom, ql-minerva.rom)">ROM
+                <select id="selRom"></select></span>
+            <span class="opt" title="The RAM: 128K is a QL as sold; most programs are happy with more">RAM
+                <select id="selRam"></select></span>
+            <label class="opt" title="Toolkit II in the cartridge slot (roms/ql-tk2.rom); not with the QIMSI mouse, whose registers are in that slot"><input type="checkbox" id="chkTk2"> TK2</label>
+            <span class="opt" title="The mouse: QIMSI (a click on the screen captures the pointer, Esc lets it go) or the Pointer Environment's (the QL's pointer follows yours, once PE is loaded)">Mouse
+                <select id="selMouse"></select></span>
+            <label class="opt" title="The QSound card (an AY-3-8910), for programs with music on it; its ROM is roms/ql-qsound.rom"><input type="checkbox" id="chkQsound"> QSound</label>
+            <label class="opt" title="Run fast while a microdrive turns (a cartridge is read at the tape's speed otherwise)"><input type="checkbox" id="chkFast"> Fast MDV</label>
+        </div>
+
+        <div class="main-layout">
+            <div class="emulator-section">
+                <div class="screen-container">
+                    <div class="screen-wrapper">
+                        <canvas id="screen" tabindex="0"></canvas>
+                    </div>
+                </div>
+                <div class="status">
+                    <span class="status-item"><span class="status-value" id="frames" style="min-width:48px;display:inline-block;text-align:right">0</span></span>
+                    <span class="status-item"><span class="status-label">💾</span><span class="status-value" id="status">-</span></span>
+                    <span class="status-item"><span class="status-label">MDV:</span><span class="status-value" id="mdvInfo">-</span></span>
+                    <span class="status-item"><span class="status-label">MODE:</span><span class="status-value" id="modeInfo">-</span></span>
+                </div>
+                <div class="controls">
+                    <button id="btnPause" class="primary" title="Run / Pause">Pause</button>
+                    <button id="btnReset" title="Start again (with the medium, if one was opened)">Reset</button>
+                    <select id="zoom" title="Screen size: the QL's 512 x 256 shown 4:3">
+                        <option value="1">x1</option><option value="2">x2</option><option value="3">x3</option>
+                    </select>
+                    <button id="btnSound" title="Sound on / off">🔇</button>
+                    <span id="diskSet" style="display:none;align-items:center;gap:4px">
+                        <button id="btnDiskPrev" title="Put the set's previous medium in">◀ Disk</button>
+                        <span id="diskSetLabel" style="font-size:12px;color:var(--cyan)"></span>
+                        <button id="btnDiskNext" title="Put the set's next medium in">Disk ▶</button>
+                    </span>
+                </div>
+                <div class="ql-keys">
+                    F1 at the start screen is pressed for you · cursor keys, Space, Enter, Esc, Tab, Caps Lock as on the QL ·
+                    the QIMSI mouse: a click on the screen captures the pointer, Esc lets it go ·
+                    F1–F5 · Alt = ALT · Ctrl = CTRL · Backspace = CTRL+← (delete) · drop a cartridge, a floppy or a zip on the page to start it ·
+                    a cartridge with no boot on it: its BASIC program is LRUN, or its program EXECed
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { createQlApp, QL_ROMS, QL_RAMS, QL_MICE } from './ui/ql-app.js';
+        const q = new URLSearchParams(location.search);
+        const canvas = document.getElementById('screen');
+        const $ = (id) => document.getElementById(id);
+        const config = {};
+        if (q.get('rom') && QL_ROMS[q.get('rom')]) config.rom = q.get('rom');
+        if (q.get('ram')) config.ram = +q.get('ram');
+        if (q.get('tk2')) config.tk2 = q.get('tk2') === '1';
+        if (q.get('mouse')) config.mouse = q.get('mouse');
+        if (q.get('qsound')) config.qsound = q.get('qsound') === '1';
+        const app = window.qlApp = await createQlApp({
+            canvas, config,
+            labels: { run: 'Run', pause: 'Pause', soundOn: '🔊', soundOff: '🔇' },
+            status: $('status'), reset: $('btnReset'), pause: $('btnPause'), sound: $('btnSound'),
+            files: { mdv1: $('fileMdv1'), mdv2: $('fileMdv2') }, save: $('btnSave'),
+            diskSet: { box: $('diskSet'), prev: $('btnDiskPrev'), next: $('btnDiskNext'), label: $('diskSetLabel') },
+            drop: document.body,
+            romBase: q.get('roms') || 'roms/',
+        });
+
+        // the settings
+        const selRom = $('selRom'), selRam = $('selRam'), chkTk2 = $('chkTk2'), chkFast = $('chkFast');
+        const selMouse = $('selMouse'), chkQsound = $('chkQsound');
+        for (const [id, n] of Object.entries(QL_MICE)) selMouse.add(new Option(n, id));
+        for (const [id, r] of Object.entries(QL_ROMS)) selRom.add(new Option(r.name, id));
+        for (const k of QL_RAMS) selRam.add(new Option(k + 'K', k));
+        const showConfig = () => {
+            selRom.value = app.config.rom; selRam.value = app.config.ram;
+            chkTk2.checked = app.config.tk2; chkFast.checked = app.config.fast;
+            selMouse.value = app.config.mouse; chkQsound.checked = app.config.qsound;
+            chkTk2.disabled = app.config.mouse === 'qimsi';
+        };
+        showConfig();
+        const change = async (c) => { try { await app.configure(c); } catch (e) { app.say(e.message); } showConfig(); canvas.focus(); };
+        selRom.addEventListener('change', () => change({ rom: selRom.value }));
+        selRam.addEventListener('change', () => change({ ram: +selRam.value }));
+        chkTk2.addEventListener('change', () => change({ tk2: chkTk2.checked }));
+        chkFast.addEventListener('change', () => change({ fast: chkFast.checked }));
+        selMouse.addEventListener('change', () => change({ mouse: selMouse.value }));
+        chkQsound.addEventListener('change', () => change({ qsound: chkQsound.checked }));
+
+        // a medium named in the address: ?url=…&launch=…
+        if (q.get('url')) {
+            try {
+                const url = q.get('url');
+                const r = await fetch(url);
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const data = await r.arrayBuffer();
+                const name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'medium');
+                await app.open({ name, arrayBuffer: async () => data }, true, q.get('launch') || '');
+            } catch (e) { app.say(`${q.get('url')}: ${e.message}`); }
+        }
+
+        // the status line: frames, the microdrives, the screen mode
+        const m = app.machine;
+        setInterval(() => {
+            $('frames').textContent = m.frames;
+            const busy = [0, 1].filter(d => m.mdvInfo(d).motorOn).map(d => `MDV${d + 1}`);
+            const md = app.media();
+            $('mdvInfo').textContent = busy.length ? busy.join(' ') + ' ⟳' : [md.mdv1, md.mdv2].filter(Boolean).join(', ') || '-';
+            $('modeInfo').textContent = m.mode8 ? '8 (256 x 256)' : '4 (512 x 256)';
+        }, 250);
+
+        // Screen size: the QL's 512 x 256 shown 4:3 (x2 is 1024 x 768, each
+        // QL pixel 2 x 3)
+        const zoom = $('zoom');
+        const setZoom = (z) => {
+            zoom.value = z;
+            canvas.style.setProperty('--zw', 512 * z + 'px');
+            canvas.style.setProperty('--zh', 384 * z + 'px');
+            try { localStorage.setItem('zxm8-ql-zoom', z); } catch (e) { /* not kept */ }
+        };
+        let z0 = q.get('zoom');
+        if (!z0) { try { z0 = localStorage.getItem('zxm8-ql-zoom'); } catch (e) { /* none */ } }
+        setZoom(['1', '2', '3'].includes(z0) ? z0 : '2');
+        zoom.addEventListener('change', () => { setZoom(zoom.value); canvas.focus(); });
+    </script>
+</body>
+</html>
