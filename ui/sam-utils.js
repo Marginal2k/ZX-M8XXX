@@ -87,7 +87,14 @@ function infoHtml(ports) {
        OUT with B = 0-5 an 8-bit sample (80 silence) on DAC B, 0 / 1 front left / right, 2 / 3 rear
        (mixed into the stereo out); IN with B = 0 its status (bit 7 set, bit 5 a latch set by an IN with
        B = 2 and cleared by one with B = 3). Worked out from the games that use it; its 16-bit mode is not
-       known yet. Off, port 208 reads FF and the games that look for the card take the SAA.</p></div>
+       known yet. Off, port 208 reads FF and the games that look for the card take the SAA.</p>
+    <p>DACs, as SimCoupe has them:
+       printer port 1 <select id="samPar1"><option value="0">nothing</option><option value="1">DAC (mono)</option><option value="2">SAMDAC (stereo)</option></select>
+       printer port 2 <select id="samPar2"><option value="0">nothing</option><option value="1">DAC (mono)</option><option value="2">SAMDAC (stereo)</option></select>
+       port 124-127 <select id="samDac7c"><option value="0">nothing</option><option value="1">Blue Alpha Sampler</option><option value="2">SAMVox</option><option value="3">Paula</option></select>.
+       The printer ports are 232-233 (E8-E9) and 234-235 (EA-EB): a DAC takes the data port, a SAMDAC the data
+       then a strobe on the status port (to 1 left, to 0 right). The Blue Alpha is an 8255 on 127 (7F, A8-A9 its
+       register); SAMVox four DACs on 124-127; Paula a nibble each side on 124-125, and port 96 (60) always.</p></div>
 </div>`;
 }
 
@@ -127,6 +134,19 @@ export async function createSamUtils({ root, app, machine: m, getDebugger, symbo
         try { localStorage.setItem('zxm8-sam-quazar', qz.checked ? '1' : '0'); } catch (e) { /* none */ }
         say?.(`Quazar Surround ${qz.checked ? 'in' : 'out'}: reset or boot for a game to look for it again`);
     });
+    // the DACs: kept as the page's (sam-app.js reads them back at its start)
+    const dacSel = [['samPar1', 'zxm8-sam-par1', () => m.parallel[0], (v) => { m.parallel[0] = v; }],
+        ['samPar2', 'zxm8-sam-par2', () => m.parallel[1], (v) => { m.parallel[1] = v; }],
+        ['samDac7c', 'zxm8-sam-dac7c', () => m.dac7c, (v) => { m.dac7c = v; }]];
+    for (const [id, key, get, set] of dacSel) {
+        const el = document.getElementById(id);
+        el.value = String(get());
+        el.addEventListener('change', () => {
+            set(+el.value);
+            try { localStorage.setItem(key, el.value); } catch (e) { /* none */ }
+            say?.(`${el.previousSibling.textContent.trim()}: ${el.selectedOptions[0].text}`);
+        });
+    }
 
     // the SAM's memory, as the tools want it
     const peek = (a) => { const s = m._suppressWatchpoints; m._suppressWatchpoints = true; const v = m.read(a & 0xFFFF); m._suppressWatchpoints = s; return v; };

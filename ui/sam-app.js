@@ -53,6 +53,13 @@ export async function createSamApp(o) {
     } catch (e) { /* then one opened on the page */ }
     // Quazar Surround: in unless taken out on the Info tab
     try { m.quazarOn = localStorage.getItem('zxm8-sam-quazar') !== '0'; } catch (e) { /* in */ }
+    // the DACs on the printer ports and on 124-127, as set on the Info tab
+    try {
+        const get = (k, d) => { const v = localStorage.getItem(k); return v === null ? d : +v; };
+        m.parallel[0] = get('zxm8-sam-par1', 0);
+        m.parallel[1] = get('zxm8-sam-par2', 0);
+        m.dac7c = get('zxm8-sam-dac7c', 1);
+    } catch (e) { /* SimCoupe's: none on the printer ports, the Blue Alpha on 124-127 */ }
     m.reset();
 
     // ---- screen ----

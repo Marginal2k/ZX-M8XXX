@@ -501,6 +501,44 @@
             assert(q.portIn(0x00D0) === 0xFF, 'taken out: port 208 reads FF');
         }
 
+        section('DACs (SimCoupe\'s devices)');
+        {
+            const level = (q) => { q._audioFrame(); return [q.dac[0], q.dac[1], q.dac[2], q.dac[3]].join(','); };
+            const q = new SamCoupe();
+            q.parallel = [2, 1]; q.reset();
+            q.portOut(0x00E8, 0x10); q.portOut(0x00E9, 1);      // SAMDAC: data, strobe to 1: left
+            q.portOut(0x00E8, 0x20); q.portOut(0x00E9, 0);      // then to 0: right
+            assert(level(q) === '16,32,128,128', 'SAMDAC on printer port 1: strobe to 1 left, to 0 right', level(q));
+            q.portOut(0x00EA, 0x40);
+            assert(level(q) === '64,64,128,128', 'a DAC on printer port 2: both sides');
+            q.dac7c = 2; q.portOut(0x007E, 1); q.portOut(0x007F, 2);
+            assert(level(q) === '64,64,2,1', 'SAMVox: 7E right 2, 7F left 2');
+            q.dac7c = 3; q.portOut(0x007D, 0xA5);
+            assert(level(q) === '64,64,80,160', 'Paula: 7D a nibble each side on the second DAC');
+            q.dac7c = 1; q.reset();
+            q.portOut(0x7F7F, 0xC1);
+            assert(q.portIn(0x7E7F) === 0xA0, 'Blue Alpha: mode 2 set, port C reads A0');
+            q.portOut(0x7D7F, 0xFE);                                  // its DAC on: the clock runs
+            q.portOut(0x7C7F, 0x33);
+            const c0 = q.portIn(0x7E7F) & 1; q.cpu.tStates += Math.round(6e6 / 18000 / 2);
+            const c1 = q.portIn(0x7E7F) & 1;
+            assert(level(q) === '51,51,128,128' && c1 !== c0, 'Blue Alpha: port A the sample, the clock bit turns over', `${level(q)} ${c0}${c1}`);
+            assert(q.portIn(0x7C7F) === 0x33, 'Blue Alpha: port A reads back');
+        }
+
+        section('The SAA as a DAC');
+        {
+            const q = new SamCoupe(); q.reset();
+            const saa = (r, v) => { q.saa.writeAddress(r); q.saa.writeData(v); };
+            saa(0x1C, 1); saa(0x14, 0); saa(0x15, 0);                  // on, no tone, no noise
+            saa(0x18, 0x82);                                          // envelope 0 on, maximum
+            saa(0x02, 0xF0);                                          // channel 2: right 15, left 0
+            const [l, r] = q.saa.run(256);
+            assert(l === 0 && r > 0.1, 'tone and noise off, envelope on: channel 2 its amplitude at once', `${l} ${r}`);
+            saa(0x18, 0x00);
+            assert(q.saa.run(256)[1] === 0, 'envelope off, nothing on: silent');
+        }
+
         section('CP/M: the files on a Pro-DOS disk');
         {
             const img = new Uint8Array(737280);

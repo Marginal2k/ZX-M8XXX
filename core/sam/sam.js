@@ -26,17 +26,32 @@
  * start of the right border of the line above it.
  *   sound   SAA1099 (255: A8 = 1 address, A8 = 0 data), beeper (254 bit 4)
  *   quazar  Quazar Surround (Colin Piggot, 1995) on port 208 (D0), worked
- *           out from games that use it (Money Bags, Stratosphere): no
- *           programmer's documentation of it is to be had.
+ *           out from the games that use it (Money Bags, Stratosphere, Big
+ *           Gunz) and the SAM MOD player's driver (Stefan Drissen,
+ *           src/devices/quazar.i): no programmer's documentation of it is
+ *           to be had.
  *           - OUT with B = 0-5: an 8-bit sample (unsigned, 80 silence) on
- *             DAC B: 0 / 1 front left / right, 2 / 3 rear, 4 / 5 (taken as
- *             a third pair); rear and the rest mixed into the stereo out,
- *             as the card does with one pair of speakers
+ *             DAC B: 2 / 3 front left / right, 4 / 5 rear left / right (the
+ *             MOD player's), 0 / 1 taken as another left / right pair; the
+ *             rear mixed into the stereo out, as the card does with one
+ *             pair of speakers
  *           - IN with B = 0: the card's status, bit 7 set and bit 5 a latch
  *             that an IN with B = 2 sets and one with B = 3 clears (the
- *             games find the card so: an empty port reads FF); other INs
- *             (B = 6 from Money Bags) do nothing here
+ *             games find the card so: an empty port reads FF); IN with
+ *             B = 6 ("mode 1", 8-bit) or 7 sets its mode, not modelled
  *           Its 16-bit mode is not known yet.
+ *   dacs    as SimCoupe has them (Parallel.cpp, SAMVox.cpp, Paula.cpp,
+ *           BlueAlpha.cpp; SAMIO.cpp for the ports), on one DAC pair each
+ *           side, their level unsigned:
+ *           - printer ports 1 (232-233, E8-E9) and 2 (234-235, EA-EB): a
+ *             mono DAC (the data port) or a SAMDAC (the data latched, then
+ *             the strobe on the status port: to 1 the left, to 0 the right)
+ *           - 124-127 (7C-7F), one of: the Blue Alpha Sampler (an 8255 on
+ *             7F, A8-A9 its register: A the sample, B bit 0 / 1 its DAC /
+ *             ADC on, C bit 0 its clock), SAMVox (7C right, 7D left, 7E
+ *             right 2, 7F left 2) or Paula (7C a nibble each side on the
+ *             first DAC, 7D on the second)
+ *           - 96 (60): Paula's, always
  *
  *   disks   a VL1772 for each drive: drive 1 at 224-231, drive 2 at 240-247
  *           (A0-A1 the register, A2 the side), ported from SimCoupe
@@ -151,6 +166,12 @@ export class SamCoupe {
         this.lineMd3 = new Uint8Array(192);
         this.keys = new Uint8Array(9).fill(0xFF);
         this.saa = new SAA1099();
+        this.parallel = [0, 0];                     // printer ports: 0 none, 1 DAC, 2 SAMDAC
+        this.dac7c = 1;                             // on 7C-7F: 0 none, 1 Blue Alpha, 2 SAMVox, 3 Paula
+        this.samplerFreq = 18000;                   // the Blue Alpha's clock
+        this.dac = new Uint8Array(4).fill(0x80);    // left, right, left 2, right 2
+        this._samdac = [{ data: 0x80, ctrl: 0 }, { data: 0x80, ctrl: 0 }];
+        this._ba = { a: 0, b: 0xFF, ctrl: 0x18, c: 0, from: -1 };
         this.quazarOn = true;                       // Quazar Surround on port D0
         this.quazar = new Uint8Array(6).fill(0x80); // its DACs as they sound now
         this.quazarLatch = 0;
@@ -206,6 +227,9 @@ export class SamCoupe {
         this.saa.reset();
         this.quazar.fill(0x80);
         this.quazarLatch = 0;
+        this.dac.fill(0x80);
+        this._samdac.forEach(d => { d.data = 0x80; d.ctrl = 0; });
+        Object.assign(this._ba, { a: 0, b: 0xFF, ctrl: 0x18, c: 0, from: -1 });
         for (const d of this.drives) d.reset();
         this.cpu.reset();
         this.cpu.tStates = 0;
@@ -347,6 +371,14 @@ export class SamCoupe {
             case 0xFA: return this.lmpr;
             case 0xFB: return this.hmpr;
             case 0xFC: return this.vmpr | 0x80;       // bit 7: MIDI in, idle high
+            case 0x7F:
+                if (this.dac7c === 1 && (port & 0xFCFF) === 0x7C7F) {
+                    const r = hi & 3;
+                    if (r === 0) return this._ba.a;
+                    if (r === 2) return this._ba.c | this._baClock(t);
+                    return 0x00;
+                }
+                return 0xFF;
             case 0xD0:
                 if (!this.quazarOn) return 0xFF;
                 if (hi === 2) this.quazarLatch = 1;
@@ -382,6 +414,9 @@ export class SamCoupe {
             case 0x81: this.hepr = val; this._page(); break;
             case 0xFF: this.saaLog.push(t, (port & 0x100) ? 0x100 | val : val); break;
             case 0xD0: if (this.quazarOn && (port >> 8) < 6) this.quazarLog.push(t, ((port >> 8) << 8) | val); break;
+            case 0xE8: case 0xE9: case 0xEA: case 0xEB: this._printerOut(t, lo, val); break;
+            case 0x60: this._dacOut(t, 3, val); break;
+            case 0x7C: case 0x7D: case 0x7E: case 0x7F: this._out7c(t, port, val); break;
         }
     }
 
@@ -640,11 +675,57 @@ export class SamCoupe {
         }
     }
 
+    // ---- the DACs (SimCoupe's devices) ----
+    // a level on DAC sides: mask 1 left, 2 right, 4 left 2, 8 right 2
+    _dacOut(t, mask, val) { this.dacLog.push(t, (mask << 8) | val); }
+
+    _printerOut(t, lo, val) {
+        const n = (lo >> 1) & 1, mode = this.parallel[n];
+        if (mode === 1) { if (!(lo & 1)) this._dacOut(t, 3, val); return; }
+        if (mode !== 2) return;
+        const d = this._samdac[n];
+        if (!(lo & 1)) { d.data = val; return; }
+        if ((d.ctrl ^ val) & 1) this._dacOut(t, val & 1 ? 1 : 2, d.data);
+        d.ctrl = val;
+    }
+
+    _out7c(t, port, val) {
+        const lo = port & 0xFF;
+        if (this.dac7c === 1) {
+            if ((port & 0xFCFF) !== 0x7C7F) return;
+            const ba = this._ba, r = (port >> 8) & 3;
+            if (r === 0) { ba.a = val; this._dacOut(t, 3, val); }
+            else if (r === 1) {
+                const now = ~val & 3;
+                if (!(~ba.b & 3) && now) ba.from = this.frameBase + t;   // the clock starts
+                if (!now) ba.from = -1;
+                ba.b = val;
+            } else if (r === 3) { ba.ctrl = val; if ((val & 0xC0) === 0xC0) ba.c = 0xA0; }
+        } else if (this.dac7c === 2) {
+            this._dacOut(t, [2, 1, 8, 4][lo & 3], val);
+        } else if (this.dac7c === 3) {
+            const left = lo & 1 ? 4 : 1;
+            this._dacOut(t, left, (val << 4) & 0xFF);
+            this._dacOut(t, left << 1, val & 0xF0);
+        }
+    }
+
+    // the Blue Alpha's clock bit: it turns over each half period while its
+    // DAC or ADC is on
+    _baClock(t) {
+        const ba = this._ba;
+        if (ba.from < 0) return 0;
+        const half = CPU_CLOCK / Math.min(Math.max(this.samplerFreq, 8000), 48000) / 2;
+        return Math.floor((this.frameBase + t - ba.from) / half) & 1;
+    }
+
     // ---- sound ----
     _audioReset() {
         this.beepLog = [];
         this.saaLog = [];
         this.quazarLog = [];
+        this.dacLog = [];
+        this._dcL = 0; this._dcR = 0;
         this.beepLevel = 0;
         this.audioL = new Float32Array(0);
         this.audioR = new Float32Array(0);
@@ -657,8 +738,12 @@ export class SamCoupe {
         const n = Math.floor((T_FRAME - this._sampleAcc) / tPerSample) + 1;
         const L = new Float32Array(n), R = new Float32Array(n);
         const saaPerSample = SAA_CLOCK / this.sampleRate;
-        let bi = 0, si = 0, qi = 0, t = this._sampleAcc, i = 0;
+        let bi = 0, si = 0, qi = 0, di = 0, t = this._sampleAcc, i = 0;
         const bl = this.beepLog, sl = this.saaLog, ql = this.quazarLog, q = this.quazar;
+        const dl = this.dacLog, dac = this.dac;
+        const setDac = (v) => { for (let k = 0; k < 4; k++) if ((v >> (8 + k)) & 1) dac[k] = v & 0xFF; };
+        // the DACs' level is unsigned (as SimCoupe's): a slow high-pass takes the offset off
+        const DC = 1 - 2 * Math.PI * 20 / this.sampleRate;
         const QZ = 0.3 / 128;                       // a DAC at full swing: about the SAA at its loudest
         for (; i < n && t < T_FRAME; i++, t += tPerSample) {
             while (bi < bl.length && bl[bi] <= t) { this.beepLevel = bl[bi + 1]; bi += 2; }
@@ -670,9 +755,14 @@ export class SamCoupe {
             while (qi < ql.length && ql[qi] <= t) { q[ql[qi + 1] >> 8] = ql[qi + 1] & 0xFF; qi += 2; }
             const [a, b] = this.saa.run(saaPerSample);
             const beep = this.beepLevel ? 0.25 : 0;
-            L[i] = a + beep + (q[0] + q[2] + q[4] - 384) * QZ;
-            R[i] = b + beep + (q[1] + q[3] + q[5] - 384) * QZ;
+            while (di < dl.length && dl[di] <= t) { setDac(dl[di + 1]); di += 2; }
+            const dL = (dac[0] + dac[2]) * QZ, dR = (dac[1] + dac[3]) * QZ;
+            this._dcL = this._dcL * DC + dL * (1 - DC);
+            this._dcR = this._dcR * DC + dR * (1 - DC);
+            L[i] = a + beep + (q[0] + q[2] + q[4] - 384) * QZ + dL - this._dcL;
+            R[i] = b + beep + (q[1] + q[3] + q[5] - 384) * QZ + dR - this._dcR;
         }
+        for (; di < dl.length; di += 2) setDac(dl[di + 1]);
         for (; bi < bl.length; bi += 2) this.beepLevel = bl[bi + 1];
         for (; qi < ql.length; qi += 2) q[ql[qi + 1] >> 8] = ql[qi + 1] & 0xFF;
         for (; si < sl.length; si += 2) {
@@ -680,7 +770,7 @@ export class SamCoupe {
             if (v & 0x100) this.saa.writeAddress(v & 0xFF); else this.saa.writeData(v);
         }
         this._sampleAcc = t - T_FRAME;
-        this.beepLog = []; this.saaLog = []; this.quazarLog = [];
+        this.beepLog = []; this.saaLog = []; this.quazarLog = []; this.dacLog = [];
         this.audioL = L.subarray(0, i); this.audioR = R.subarray(0, i);
     }
 
