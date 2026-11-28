@@ -28,6 +28,13 @@ FLP1_ / WIN1_ host drivers (`disk.js`, `fdd.js`, `hdd.js`), the mice
   make a set to swap with ◀ ▶), settings kept in `localStorage` (`zxm8-ql-*`).
 - `ui/ql-player.js` — the embeddable player's QL (docs/player.md).
 
+## Keys
+
+The QL's keys as on a PC keyboard (QLRun's map: F1-F5, Alt, Ctrl, the
+cursor keys; Backspace is CTRL+←). F8 saves a screenshot as PNG, 1024 x 768
+as on the screen (the 📷 button too); Shift+F8 the QL's own 512 x 256. Not
+F3 as on the Spectrum page: F3 is a QL key.
+
 ## ROMs
 
 In `roms/` (not in the repository):

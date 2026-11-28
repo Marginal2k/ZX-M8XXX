@@ -58,6 +58,7 @@
                         <option value="1">x1</option><option value="2">x2</option><option value="3">x3</option>
                     </select>
                     <button id="btnSound" title="Sound on / off">🔇</button>
+                    <button id="btnShot" title="Save a screenshot as PNG, 1024 x 768 as on the screen (F8); with Shift the QL's own 512 x 256 (Shift+F8)">📷</button>
                     <span id="diskSet" style="display:none;align-items:center;gap:4px">
                         <button id="btnDiskPrev" title="Put the set's previous medium in">◀ Disk</button>
                         <span id="diskSetLabel" style="font-size:12px;color:var(--cyan)"></span>
@@ -67,7 +68,7 @@
                 <div class="ql-keys">
                     F1 at the start screen is pressed for you · cursor keys, Space, Enter, Esc, Tab, Caps Lock as on the QL ·
                     the QIMSI mouse: a click on the screen captures the pointer, Esc lets it go ·
-                    F1–F5 · Alt = ALT · Ctrl = CTRL · Backspace = CTRL+← (delete) · drop a cartridge, a floppy or a zip on the page to start it ·
+                    F8 = screenshot (Shift+F8: 512 x 256) · F1–F5 · Alt = ALT · Ctrl = CTRL · Backspace = CTRL+← (delete) · drop a cartridge, a floppy or a zip on the page to start it ·
                     a cartridge with no boot on it: its BASIC program is LRUN, or its program EXEC_W
                 </div>
             </div>
@@ -88,7 +89,7 @@
         const app = window.qlApp = await createQlApp({
             canvas, config,
             labels: { run: 'Run', pause: 'Pause', soundOn: '🔊', soundOff: '🔇' },
-            status: $('status'), reset: $('btnReset'), pause: $('btnPause'), sound: $('btnSound'),
+            status: $('status'), reset: $('btnReset'), pause: $('btnPause'), sound: $('btnSound'), shot: $('btnShot'),
             files: { mdv1: $('fileMdv1'), mdv2: $('fileMdv2') }, save: $('btnSave'),
             diskSet: { box: $('diskSet'), prev: $('btnDiskPrev'), next: $('btnDiskNext'), label: $('diskSetLabel') },
             drop: document.body,

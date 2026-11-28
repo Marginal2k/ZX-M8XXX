@@ -157,8 +157,7 @@ export async function createQlPlayer(container, opts = {}) {
         }
     }
     function screenshot(type = 'image/png') {
-        app.draw();
-        return new Promise(res => canvas.toBlob(res, type));
+        return app.screenshot(false, type);
     }
     let destroyed = false;
     function destroy() {

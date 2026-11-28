@@ -122,6 +122,8 @@ export async function createQlApp(o) {
     const typingInField = (e) => e.target && e.target.closest && e.target.closest('input, select, textarea');
     on(window, 'keydown', (e) => {
         if (typingInField(e) || e.ctrlKey && /^Key[RTWNL]$/.test(e.code)) return;   // the browser's own
+        // F8: a screenshot (the QL has F1-F5 only; F3, the Spectrum page's, is a QL key)
+        if (e.code === 'F8') { e.preventDefault(); if (!e.repeat) saveScreenshot(e.shiftKey); return; }
         if (q.key(e.code, true)) e.preventDefault();
     });
     on(window, 'keyup', (e) => { if (!typingInField(e) && q.key(e.code, false)) e.preventDefault(); });
@@ -362,6 +364,26 @@ export async function createQlApp(o) {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };
     if (o.save) on(o.save, 'click', saveMedium);
+    // A screenshot as a PNG: the picture 4:3 as on the screen (1024 x 768),
+    // or (native) the QL's own 512 x 256, a mode 8 pixel two across
+    const screenshot = (native = false, type = 'image/png') => {
+        draw();
+        const c = native ? getNativeCanvas() : canvas;
+        return new Promise(res => c.toBlob(res, type));
+    };
+    const saveScreenshot = async (native = false) => {
+        const blob = await screenshot(native);
+        if (!blob) return;
+        const medium = (names.win || names.flp || names.mdv1 || 'ql').split(/[\\/]/).pop().replace(/\.[^.]*$/, '');
+        const t = new Date(), p2 = (n) => String(n).padStart(2, '0');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${medium}_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        say(`screenshot: ${a.download}${native ? ' (512 x 256)' : ''}`);
+    };
+    if (o.shot) on(o.shot, 'click', (e) => { saveScreenshot(e.shiftKey); canvas.focus({ preventScroll: true }); });
     if (o.reset) on(o.reset, 'click', () => { restart(); canvas.focus(); });
     if (o.pause) on(o.pause, 'click', () => setPaused(!paused));
     if (o.sound) on(o.sound, 'click', () => setSound(!soundOn));
@@ -381,7 +403,7 @@ export async function createQlApp(o) {
     };
     canvas.focus();
     say('');
-    return { machine: q, config: cfg, getNativeCanvas, configure, onFrame, open, openMany, restart, setDisk, saveMedium,
+    return { machine: q, config: cfg, getNativeCanvas, screenshot, saveScreenshot, configure, onFrame, open, openMany, restart, setDisk, saveMedium,
         diskSet: () => (set ? { names: set.items.map(x => x.name), index: set.i } : null),
         media: () => ({ ...names }), command: () => current?.command || '',
         setSound, pause: setPaused, isPaused: () => paused, draw, runFrames, destroy, say,
