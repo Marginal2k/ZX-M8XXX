@@ -202,16 +202,17 @@ export async function createQlApp(o) {
         if (q.soundOn && q.audioL.length) node.port.postMessage({ left: q.audioL.slice(), right: q.audioR.slice() });
         for (const cb of frameListeners) { try { cb(q); } catch (e) { console.error(e); } }
     };
-    // fast while a microdrive turns: up to 12 frames a tick, as long as the
-    // tick allows (the page stays as quick to answer)
+    // fast while a microdrive is read or written (not only turning: a program
+    // may leave a motor on): up to 12 frames a tick, as long as the tick
+    // allows (the page stays as quick to answer)
     const tick = (now) => {
         if (!paused) {
             acc += Math.min(now - last, 100);
             const ms = frameMs();
             while (acc >= ms) { frame(); acc -= ms; }
-            if (cfg.fast && q.microdriveBusy) {
+            if (cfg.fast && q.microdriveActive) {
                 const t0 = performance.now();
-                for (let i = 0; i < 12 && q.microdriveBusy && performance.now() - t0 < 10; i++) frame(true);
+                for (let i = 0; i < 12 && q.microdriveActive && performance.now() - t0 < 10; i++) frame(true);
             }
             draw();
         }
@@ -417,7 +418,7 @@ export async function createQlApp(o) {
 
     // runFrames(n): n frames as the page runs them (fast ones too), for tests
     const runFrames = (n) => {
-        for (let i = 0; i < n; i++) frame(cfg.fast && q.microdriveBusy);
+        for (let i = 0; i < n; i++) frame(cfg.fast && q.microdriveActive);
         draw();
         return n;
     };

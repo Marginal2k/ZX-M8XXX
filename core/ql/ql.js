@@ -61,6 +61,8 @@ export class QL {
         this._boot = null;
         this._typing = [];
         this._mdvIdle = 0;
+        this._mdvIo = 0;
+        this._mdvIoAt = -100;
         this._typeKey = null;
         this.sampleRate = 48000;
         this.soundOn = false;
@@ -214,6 +216,7 @@ export class QL {
         }
         this._tickBoot();
         this._tickType();
+        this._tickMdvIo();
         machine.runFrame(m);
         this.frames++;
         const a = m.audio, n = a.n;
@@ -239,4 +242,13 @@ export class QL {
     // Mode 8 on screen: 256 pixels across, each drawn twice
     get mode8() { return this.m.displayMode8; }
     get microdriveBusy() { return this.m.mdv.selectedMask !== 0; }
+    // A microdrive is being read or written: a motor on and bytes passing in
+    // the last 10 frames. A program that takes the machine over may leave a
+    // motor on for good (STARQLIDER does): that is not a load to hurry
+    get microdriveActive() { return this.microdriveBusy && this.frames - this._mdvIoAt <= 10; }
+    _tickMdvIo() {
+        let n = 0;
+        for (const c of this.m.mdv.cartridges) n += c.readCount + c.writeCount;
+        if (n !== this._mdvIo) { this._mdvIo = n; this._mdvIoAt = this.frames; }
+    }
 }

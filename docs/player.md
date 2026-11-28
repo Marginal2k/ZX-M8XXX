@@ -227,7 +227,8 @@ QL floppy, as it may be anything.
   (the one BASIC program), `EXEC_W mdv1_x` (the one program; BASIC waits, so the keys are the
   program's), as
   `core/ql/ql-media.js` reads the medium's directory.
-- The machine runs fast while a microdrive turns.
+- The machine runs fast while a microdrive is read or written (not while a
+  program only leaves its motor on, as STARQLIDER does).
 - JS ROM; the rest fits the medium's programs (`mediumNeeds`): 640K and
   QSound, or 896K without QSound for a program too big for 640K (its code and
   dataspace; QSound's card sits at $C0000, where those 256K would be); the
