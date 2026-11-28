@@ -35,6 +35,14 @@ cursor keys; Backspace is CTRL+←). F8 saves a screenshot as PNG, 1024 x 768
 as on the screen (the 📷 button too); Shift+F8 the QL's own 512 x 256. Not
 F3 as on the Spectrum page: F3 is a QL key.
 
+## Memory and QSound
+
+QLRun's QSound card sits at $C0000-$C3FFF, so with it the ROM's RAM test
+stops at $C0000: 640K, whatever the RAM is set to. The page leaves QSound
+off at 896K; the player picks 896K (and no QSound) for a program bigger than
+640K holds (code + dataspace > 500K), as the 2026 OutSoftware ports are
+(Prince of Persia, The Secret of Monkey Island).
+
 ## ROMs
 
 In `roms/` (not in the repository):

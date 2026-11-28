@@ -228,8 +228,13 @@ QL floppy, as it may be anything.
   program's), as
   `core/ql/ql-media.js` reads the medium's directory.
 - The machine runs fast while a microdrive turns.
-- JS ROM, 640K (896K for a floppy or a hard disk), the QIMSI mouse (a click
-  on the screen captures the pointer, Esc lets it go) and QSound.
+- JS ROM; the rest fits the medium's programs (`mediumNeeds`): 640K and
+  QSound, or 896K without QSound for a program too big for 640K (its code and
+  dataspace; QSound's card sits at $C0000, where those 256K would be); the
+  Pointer Environment's mouse when the medium brings `ptr_gen`, else QIMSI's
+  (a click on the screen captures the pointer, Esc lets it go).
+- A release on several floppies that also has a zip of its files (a hard
+  disk version) plays from the hard disk: nothing to swap.
 - Needs `roms/ql-js.rom`; `roms/ql-qsound.rom` for QSound (QLRun's
   `Qsound_V1.94.rom`). `ql.html` also takes `ql-jsu.rom`, `ql-minerva.rom`
   and `ql-tk2.rom` (Toolkit II).

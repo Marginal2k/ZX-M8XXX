@@ -10,11 +10,14 @@
 // The machine is core/ql/ run by ui/ql-app.js, as on ql.html: a cartridge
 // goes into MDV1_, a floppy (.img) into FLP1_, a hard disk (.win) into WIN1_;
 // F1 is pressed at the start screen, and what starts the program is typed
-// (mdv1_boot runs by itself). The player has the JS ROM, 640K of RAM (896K
-// for a floppy or a hard disk: programs on them are the later, bigger
-// ones), the QIMSI mouse (a click on the screen captures the pointer) and
-// QSound when roms/ has its ROM. The on-screen joystick is the QL's own:
-// the cursor keys and Space.
+// (mdv1_boot runs by itself). The player has the JS ROM and fits the rest
+// to the medium's programs (core/ql/ql-media.js mediumNeeds): 640K and
+// QSound, or 896K without it for a program too big for 640K (QSound's card
+// sits where those 256K are); the Pointer Environment's mouse when the
+// medium brings ptr_gen, else QIMSI's (a click on the screen captures the
+// pointer). A release on several floppies and on a hard disk too plays from
+// the hard disk. The on-screen joystick is the QL's own: the cursor keys
+// and Space.
 
 import { createQlApp } from './ql-app.js';
 import { createTouchJoystick } from './touch-joystick.js';
@@ -77,7 +80,6 @@ export async function createQlPlayer(container, opts = {}) {
         return { name, arrayBuffer: async () => data };
     }
     try { media = await fetchMedia(); } catch (e) { status(e.message, 'error'); }
-    const bigMedia = media && /\.(img|win)(\.zip)?$/i.test(media.name);
 
     // ---- the machine ----
     let lastSay = '';
@@ -85,7 +87,7 @@ export async function createQlPlayer(container, opts = {}) {
     let app;
     try {
         app = await createQlApp({ canvas, status: statusEl, romBase: opts.romBase || 'roms/', keep: false,
-            config: { rom: 'js', ram: bigMedia ? 896 : 640, tk2: false, mouse: 'qimsi', qsound: true, fast: true } });
+            config: { rom: 'js', ram: 640, tk2: false, mouse: 'qimsi', qsound: true, fast: true }, fitMedium: true });
     } catch (e) {
         status('The QL ROM (roms/ql-js.rom) is missing', 'error');
         throw e;

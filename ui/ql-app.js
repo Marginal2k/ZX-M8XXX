@@ -9,7 +9,7 @@
 // cartridge is read at the tape's speed, and a program takes a minute or two.
 
 import { QL, FB_W, FB_H } from '../core/ql/ql.js';
-import { mdvDirectory, diskDirectory, launchCommand, winOfFiles, hasQdosHeader } from '../core/ql/ql-media.js';
+import { mdvDirectory, diskDirectory, launchCommand, winOfFiles, hasQdosHeader, mediumNeeds } from '../core/ql/ql-media.js';
 import { orderDisks, diskLabel } from '../core/disk-set.js';
 import { ZipLoader } from '../core/loaders/zip.js';
 
@@ -32,8 +32,10 @@ const store = {
     set(k, v) { try { localStorage.setItem('zxm8-ql-' + k, String(v)); } catch (e) { /* not kept */ } },
 };
 
-// o: { canvas, status, romBase, config: {rom, ram, tk2, fast} (else as kept),
-//      keep: false not to keep the settings, reset, pause, sound, labels,
+// o: { canvas, status, romBase, config: {rom, ram, tk2, mouse, qsound, fast}
+//      (else as kept), keep: false not to keep the settings, fitMedium: true to
+//      set RAM, QSound and the mouse from what the medium's programs ask
+//      (ql-media.js mediumNeeds; the player's way), reset, pause, sound, labels,
 //      files: {mdv1, mdv2, flp}, save, diskSet: {box, prev, next, label}, drop,
 //      onPauseChange, onMedia }
 export async function createQlApp(o) {
@@ -79,7 +81,8 @@ export async function createQlApp(o) {
         if (wantTk2 && !tk2) say(`roms/${QL_TK2} is missing: no Toolkit II`);
         q.loadCartRom(tk2);
         q.setMouse(QL_MICE[cfg.mouse] ? cfg.mouse : 'off');
-        const qs = cfg.qsound ? await fetchRom(QL_QSOUND) : null;
+        // QSound's card sits at $C0000: with it the RAM ends there (640K)
+        const qs = cfg.qsound && cfg.ram < 896 ? await fetchRom(QL_QSOUND) : null;
         q.setQsound(qs);
     };
     try {
@@ -281,6 +284,21 @@ export async function createQlApp(o) {
             if (ZipLoader.isZip(data)) {
                 const all = await ZipLoader.extract(data);
                 const files = all.filter(f => isQlMediaName(f.name));
+                // a release on several floppies and on a hard disk too (a zip
+                // of its files in the zip): the hard disk, with no disks to swap
+                const floppies = files.filter(x => kindOf(x.name) === 'flp');
+                if (drive === 0 && floppies.length > 1 && floppies.length === files.length && !prefer) {
+                    for (const z of all.filter(x => /\.zip$/i.test(x.name))) {
+                        try {
+                            const inner = await ZipLoader.extract(new Uint8Array(z.data));
+                            if (inner.length && !inner.some(x => isQlMediaName(x.name) || /\.zip$/i.test(x.name))) {
+                                files.length = 0;
+                                files.push({ name: z.name.replace(/\.zip$/i, '') + '.win', data: loose(inner) });
+                                break;
+                            }
+                        } catch (e) { /* not one: the floppies, then */ }
+                    }
+                }
                 if (!files.length) {
                     data = loose(all);
                     name = name.replace(/\.zip$/i, '') + '.win';
@@ -300,6 +318,15 @@ export async function createQlApp(o) {
                 name += '.win';
             }
             const kind = kindOf(name);
+            // the player fits the machine to the programs: RAM, QSound, mouse
+            if (o.fitMedium && drive === 0 && andBoot) {
+                const dir = kind === 'mdv' ? mdvDirectory(data) : diskDirectory(kind, data);
+                if (dir) {
+                    const n = mediumNeeds(dir.files);
+                    const want = { ram: n.big ? 896 : 640, qsound: !n.big, mouse: n.pe ? 'pe' : 'qimsi' };
+                    if (Object.keys(want).some(k => cfg[k] !== want[k])) { Object.assign(cfg, want); await applyConfig(); }
+                }
+            }
             if (drive === 0) {
                 set = items ? { kind, items, i: Math.max(0, items.findIndex(x => x.name === name)) } : null;
                 showSet();

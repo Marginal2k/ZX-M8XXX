@@ -34,7 +34,7 @@
             <label class="opt" title="Toolkit II in the cartridge slot (roms/ql-tk2.rom); not with the QIMSI mouse, whose registers are in that slot"><input type="checkbox" id="chkTk2"> TK2</label>
             <span class="opt" title="The mouse: QIMSI (a click on the screen captures the pointer, Esc lets it go) or the Pointer Environment's (the QL's pointer follows yours, once PE is loaded)">Mouse
                 <select id="selMouse"></select></span>
-            <label class="opt" title="The QSound card (an AY-3-8910), for programs with music on it; its ROM is roms/ql-qsound.rom"><input type="checkbox" id="chkQsound"> QSound</label>
+            <label class="opt" title="The QSound card (an AY-3-8910), for programs with music on it; its ROM is roms/ql-qsound.rom. Not with 896K: the card sits at $C0000, where the last 256K of RAM would be"><input type="checkbox" id="chkQsound"> QSound</label>
             <label class="opt" title="Run fast while a microdrive turns (a cartridge is read at the tape's speed otherwise)"><input type="checkbox" id="chkFast"> Fast MDV</label>
         </div>
 
@@ -107,6 +107,7 @@
             chkTk2.checked = app.config.tk2; chkFast.checked = app.config.fast;
             selMouse.value = app.config.mouse; chkQsound.checked = app.config.qsound;
             chkTk2.disabled = app.config.mouse === 'qimsi';
+            chkQsound.disabled = +app.config.ram >= 896;
         };
         showConfig();
         const change = async (c) => { try { await app.configure(c); } catch (e) { app.say(e.message); } showConfig(); canvas.focus(); };

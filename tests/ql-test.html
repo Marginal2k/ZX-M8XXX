@@ -24,7 +24,7 @@
         // run the ROM need roms/ql-js.rom (not in the repository); without it
         // they are reported as skipped, not failed.
         import { QL, FB_W } from '../core/ql/ql.js';
-        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv, qdosFile, winOfFiles } from '../core/ql/ql-media.js';
+        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv, qdosFile, winOfFiles, mediumNeeds } from '../core/ql/ql-media.js';
         import * as disk from '../core/ql/disk.js';
         import { isQlRelease } from '../ui/ql-player.js';
         import { isSamRelease } from '../ui/sam-player.js';
@@ -70,6 +70,11 @@
             assert(launchCommand('mdv1_', [f('etch_bas'), f('sirclive_sc4')]) === 'LRUN mdv1_etch_bas', 'data files are not started');
             assert(launchCommand('mdv1_', [f('screen_scr')]) === '', 'nothing to start: nothing typed');
             assert(!isQlayMdv(new Uint8Array(686 * 3 + 1)), 'not a whole number of QLAY sectors');
+            // what the player fits the machine to
+            const big = mediumNeeds([f('boot'), { name: 'pop', type: 1, length: 311 * 1024, dataspace: 330 * 1024 }]);
+            assert(big.big && !big.pe, 'a program of 641K (code and dataspace) needs 896K', JSON.stringify(big));
+            const small = mediumNeeds([{ name: 'game', type: 1, length: 50000, dataspace: 8192 }, f('ptr_gen')]);
+            assert(!small.big && small.pe, 'a small one fits 640K; ptr_gen means the PE mouse', JSON.stringify(small));
         }
 
         // ---------------------------------------------------------------
@@ -109,7 +114,7 @@
             const img = winOfFiles([{ name: 'game', data: prog }, { name: 'dir/level_dat', data: new Uint8Array(3000) }]);
             const dir = img && diskDirectory('win', img);
             const g = dir && dir.files.find(x => x.name === 'game');
-            assert(g && g.type === 1 && g.length === 5, 'game is on it, a program of 5 bytes', JSON.stringify(dir && dir.files));
+            assert(g && g.type === 1 && g.length === 5 && g.dataspace === 8192, 'game is on it, a program of 5 bytes, 8K dataspace', JSON.stringify(dir && dir.files));
             assert(dir && dir.files.some(x => x.name === 'dir_level_dat' && x.length === 3000), 'dir/level_dat is dir_level_dat');
             assert(launchCommand('win1_', dir.files) === 'EXEC_W win1_game', 'and EXEC_W win1_game starts it');
         }

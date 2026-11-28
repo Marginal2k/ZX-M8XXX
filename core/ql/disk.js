@@ -2705,11 +2705,11 @@ function firstFloppyDataBlock(state) {
 }
 
 // ZX-M8XXX addition: the files in the root directory of the mounted image,
-// for a page that picks what to start ({name, type, length}; type 1 runs
-// with EXEC, 0 is a BASIC program or data, 255 a directory).
+// for a page that picks what to start ({name, type, length, dataspace};
+// type 1 runs with EXEC, 0 is a BASIC program or data, 255 a directory).
 /**
  * @param {State} state
- * @returns {{name: string, type: number, length: number}[]}
+ * @returns {{name: string, type: number, length: number, dataspace: number}[]}
  */
 export function listRoot(state) {
     if (!state.inserted) {
@@ -2728,7 +2728,12 @@ export function listRoot(state) {
         if (length === 0) {
             continue;
         }
-        files.push({name: readHeaderName(state.image, header), type: state.image[header + qdosFileType], length: Math.max(length - fileHeaderSize, 0)});
+        files.push({
+            name: readHeaderName(state.image, header),
+            type: state.image[header + qdosFileType],
+            length: Math.max(length - fileHeaderSize, 0),
+            dataspace: cpu.readPointerLong(state.image, header + 6),
+        });
     }
     return files;
 }

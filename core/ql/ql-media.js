@@ -48,7 +48,7 @@ export function mdvDirectory(bytes) {
         const n = Math.min(rd16(dir, e + 14), 36);
         const name = String.fromCharCode(...dir.subarray(e + 16, e + 16 + n));
         if (!name) continue;
-        files.push({ name, type: dir[e + 5], length: Math.max(length - 64, 0) });
+        files.push({ name, type: dir[e + 5], length: Math.max(length - 64, 0), dataspace: rd32(dir, e + 6) });
     }
     return { medium, files };
 }
@@ -81,6 +81,18 @@ export function winOfFiles(files) {
         if (!disk.addFile(d.win, name, data, info)) return null;
     }
     return disk.save(d.win).bytes;
+}
+
+// What a medium's programs ask of the machine, from its directory:
+// big: a program (its code and its dataspace, which EXEC takes in one
+// piece) too big for 640K, so 896K, and QSound off (its card sits at $C0000,
+// where those 256K are); pe: it brings the Pointer Environment (ptr_gen),
+// so the mouse is PE's, not QIMSI's (a program that can take either, as
+// Lemmings, takes PE then)
+export const BIG_PROGRAM = 500 * 1024;
+export function mediumNeeds(files) {
+    const need = Math.max(0, ...files.filter(f => f.type === 1).map(f => f.length + (f.dataspace || 0)));
+    return { need, big: need > BIG_PROGRAM, pe: files.some(f => /^ptr_gen$/i.test(f.name)) };
 }
 
 // The files at the root of a floppy or hard disk image (QL5A/QL5B, QLWA)
