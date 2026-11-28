@@ -4,7 +4,7 @@
 //
 // A medium is started the way a user starts it: reset, F1 at the start
 // screen (core/ql/ql.js), then mdv1_boot runs by itself, or what to start is
-// typed in (LRUN flp1_boot, LRUN mdv1_game_bas, EXEC mdv1_game; see
+// typed in (LRUN flp1_boot, LRUN mdv1_game_bas, EXEC_W mdv1_game; see
 // core/ql/ql-media.js). While a microdrive turns the machine runs fast: a
 // cartridge is read at the tape's speed, and a program takes a minute or two.
 

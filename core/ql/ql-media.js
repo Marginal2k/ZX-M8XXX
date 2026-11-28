@@ -94,11 +94,13 @@ export function diskDirectory(kind, bytes) {
 // What to type to start a medium's program, or '' when it starts by itself
 // (mdv1_boot, which the JS ROM runs on its own). dev: 'mdv1_' / 'flp1_' /
 // 'win1_'. A file the release names (launch) comes first; else boot, else
-// the one BASIC program, else the one program to EXEC (more than one of
+// the one BASIC program, else the one program to EXEC_W (more than one of
 // either: the first BASIC one, then the first program).
 export function launchCommand(dev, files, launch = '') {
     const byName = (n) => files.find(f => f.name.toLowerCase() === n.toLowerCase());
-    const cmd = (f) => (f.type === 1 ? `EXEC ${dev}${f.name}` : `LRUN ${dev}${f.name}`);
+    // EXEC_W, not EXEC: BASIC waits for the program, so the keys are the
+    // program's and BASIC's cursor does not blink over it
+    const cmd = (f) => (f.type === 1 ? `EXEC_W ${dev}${f.name}` : `LRUN ${dev}${f.name}`);
     if (launch) {
         const f = byName(launch.replace(/^.*[\\/]/, '').replace(/^(mdv|flp|win)\d_/i, ''));
         if (f) return cmd(f);

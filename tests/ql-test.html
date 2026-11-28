@@ -65,8 +65,8 @@
             assert(launchCommand('mdv1_', [f('BOOT'), f('game_bas')]) === '', 'mdv1_boot starts by itself');
             assert(launchCommand('flp1_', [f('boot'), f('game')]) === 'LRUN flp1_boot', 'a floppy\'s boot is LRUN');
             assert(launchCommand('mdv1_', [f('connect4_bas')]) === 'LRUN mdv1_connect4_bas', 'the one BASIC program');
-            assert(launchCommand('mdv1_', [f('pic_scr'), f('game', 1)]) === 'EXEC mdv1_game', 'else the program to EXEC');
-            assert(launchCommand('mdv1_', [f('a_bas'), f('b', 1)], 'mdv1_b') === 'EXEC mdv1_b', 'the release\'s launch file first');
+            assert(launchCommand('mdv1_', [f('pic_scr'), f('game', 1)]) === 'EXEC_W mdv1_game', 'else the program, EXEC_W (BASIC waits: the keys are its)');
+            assert(launchCommand('mdv1_', [f('a_bas'), f('b', 1)], 'mdv1_b') === 'EXEC_W mdv1_b', 'the release\'s launch file first');
             assert(launchCommand('mdv1_', [f('etch_bas'), f('sirclive_sc4')]) === 'LRUN mdv1_etch_bas', 'data files are not started');
             assert(launchCommand('mdv1_', [f('screen_scr')]) === '', 'nothing to start: nothing typed');
             assert(!isQlayMdv(new Uint8Array(686 * 3 + 1)), 'not a whole number of QLAY sectors');
@@ -111,7 +111,7 @@
             const g = dir && dir.files.find(x => x.name === 'game');
             assert(g && g.type === 1 && g.length === 5, 'game is on it, a program of 5 bytes', JSON.stringify(dir && dir.files));
             assert(dir && dir.files.some(x => x.name === 'dir_level_dat' && x.length === 3000), 'dir/level_dat is dir_level_dat');
-            assert(launchCommand('win1_', dir.files) === 'EXEC win1_game', 'and EXEC win1_game starts it');
+            assert(launchCommand('win1_', dir.files) === 'EXEC_W win1_game', 'and EXEC_W win1_game starts it');
         }
 
         // ---------------------------------------------------------------

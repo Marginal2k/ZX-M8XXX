@@ -224,7 +224,8 @@ QL floppy, as it may be anything.
   QPC keep them, or without) becomes a hard disk in WIN1_.
 - F1 is pressed at the start screen. A cartridge with `boot` on it starts by
   itself; else what starts it is typed: `LRUN flp1_boot`, `LRUN mdv1_x_bas`
-  (the one BASIC program), `EXEC mdv1_x` (the one program), as
+  (the one BASIC program), `EXEC_W mdv1_x` (the one program; BASIC waits, so the keys are the
+  program's), as
   `core/ql/ql-media.js` reads the medium's directory.
 - The machine runs fast while a microdrive turns.
 - JS ROM, 640K (896K for a floppy or a hard disk), the QIMSI mouse (a click
