@@ -25,6 +25,18 @@
  * raster line 68 + y; a line interrupt for y comes at (68 + y) * 384, the
  * start of the right border of the line above it.
  *   sound   SAA1099 (255: A8 = 1 address, A8 = 0 data), beeper (254 bit 4)
+ *   quazar  Quazar Surround (Colin Piggot, 1995) on port 208 (D0), worked
+ *           out from games that use it (Money Bags, Stratosphere): no
+ *           programmer's documentation of it is to be had.
+ *           - OUT with B = 0-5: an 8-bit sample (unsigned, 80 silence) on
+ *             DAC B: 0 / 1 front left / right, 2 / 3 rear, 4 / 5 (taken as
+ *             a third pair); rear and the rest mixed into the stereo out,
+ *             as the card does with one pair of speakers
+ *           - IN with B = 0: the card's status, bit 7 set and bit 5 a latch
+ *             that an IN with B = 2 sets and one with B = 3 clears (the
+ *             games find the card so: an empty port reads FF); other INs
+ *             (B = 6 from Money Bags) do nothing here
+ *           Its 16-bit mode is not known yet.
  *
  *   disks   a VL1772 for each drive: drive 1 at 224-231, drive 2 at 240-247
  *           (A0-A1 the register, A2 the side), ported from SimCoupe
@@ -139,6 +151,9 @@ export class SamCoupe {
         this.lineMd3 = new Uint8Array(192);
         this.keys = new Uint8Array(9).fill(0xFF);
         this.saa = new SAA1099();
+        this.quazarOn = true;                       // Quazar Surround on port D0
+        this.quazar = new Uint8Array(6).fill(0x80); // its DACs as they sound now
+        this.quazarLatch = 0;
         this.secBuf = [this.rom, this.ram, this.ram, this.ram];
         this.secOff = [0, 0, 0, 0];
         this.secRO = [true, false, false, false];
@@ -189,6 +204,8 @@ export class SamCoupe {
         this.clut.fill(0);
         this.beeper = 0;
         this.saa.reset();
+        this.quazar.fill(0x80);
+        this.quazarLatch = 0;
         for (const d of this.drives) d.reset();
         this.cpu.reset();
         this.cpu.tStates = 0;
@@ -330,6 +347,11 @@ export class SamCoupe {
             case 0xFA: return this.lmpr;
             case 0xFB: return this.hmpr;
             case 0xFC: return this.vmpr | 0x80;       // bit 7: MIDI in, idle high
+            case 0xD0:
+                if (!this.quazarOn) return 0xFF;
+                if (hi === 2) this.quazarLatch = 1;
+                else if (hi === 3) this.quazarLatch = 0;
+                return hi === 0 ? 0x80 | (this.quazarLatch << 5) : 0xFF;
             default: return 0xFF;
         }
     }
@@ -359,6 +381,7 @@ export class SamCoupe {
             case 0x80: this.lepr = val; this._page(); break;
             case 0x81: this.hepr = val; this._page(); break;
             case 0xFF: this.saaLog.push(t, (port & 0x100) ? 0x100 | val : val); break;
+            case 0xD0: if (this.quazarOn && (port >> 8) < 6) this.quazarLog.push(t, ((port >> 8) << 8) | val); break;
         }
     }
 
@@ -621,6 +644,7 @@ export class SamCoupe {
     _audioReset() {
         this.beepLog = [];
         this.saaLog = [];
+        this.quazarLog = [];
         this.beepLevel = 0;
         this.audioL = new Float32Array(0);
         this.audioR = new Float32Array(0);
@@ -633,8 +657,9 @@ export class SamCoupe {
         const n = Math.floor((T_FRAME - this._sampleAcc) / tPerSample) + 1;
         const L = new Float32Array(n), R = new Float32Array(n);
         const saaPerSample = SAA_CLOCK / this.sampleRate;
-        let bi = 0, si = 0, t = this._sampleAcc, i = 0;
-        const bl = this.beepLog, sl = this.saaLog;
+        let bi = 0, si = 0, qi = 0, t = this._sampleAcc, i = 0;
+        const bl = this.beepLog, sl = this.saaLog, ql = this.quazarLog, q = this.quazar;
+        const QZ = 0.3 / 128;                       // a DAC at full swing: about the SAA at its loudest
         for (; i < n && t < T_FRAME; i++, t += tPerSample) {
             while (bi < bl.length && bl[bi] <= t) { this.beepLevel = bl[bi + 1]; bi += 2; }
             while (si < sl.length && sl[si] <= t) {
@@ -642,17 +667,20 @@ export class SamCoupe {
                 if (v & 0x100) this.saa.writeAddress(v & 0xFF); else this.saa.writeData(v);
                 si += 2;
             }
+            while (qi < ql.length && ql[qi] <= t) { q[ql[qi + 1] >> 8] = ql[qi + 1] & 0xFF; qi += 2; }
             const [a, b] = this.saa.run(saaPerSample);
             const beep = this.beepLevel ? 0.25 : 0;
-            L[i] = a + beep; R[i] = b + beep;
+            L[i] = a + beep + (q[0] + q[2] + q[4] - 384) * QZ;
+            R[i] = b + beep + (q[1] + q[3] + q[5] - 384) * QZ;
         }
         for (; bi < bl.length; bi += 2) this.beepLevel = bl[bi + 1];
+        for (; qi < ql.length; qi += 2) q[ql[qi + 1] >> 8] = ql[qi + 1] & 0xFF;
         for (; si < sl.length; si += 2) {
             const v = sl[si + 1];
             if (v & 0x100) this.saa.writeAddress(v & 0xFF); else this.saa.writeData(v);
         }
         this._sampleAcc = t - T_FRAME;
-        this.beepLog = []; this.saaLog = [];
+        this.beepLog = []; this.saaLog = []; this.quazarLog = [];
         this.audioL = L.subarray(0, i); this.audioR = R.subarray(0, i);
     }
 

@@ -487,6 +487,20 @@
             assert(!isProDosSystem(sys), 'a SAMDOS disk without procode is not the system disk');
         }
 
+        section('Quazar Surround');
+        {
+            const q = new SamCoupe();
+            q.reset();
+            assert(q.portIn(0x00D0) === 0x80 && (q.portIn(0x02D0), q.portIn(0x00D0)) === 0xA0
+                && (q.portIn(0x03D0), q.portIn(0x00D0)) === 0x80, 'status: bit 7, bit 5 set by B=2, cleared by B=3');
+            q.portOut(0x00D0, 0xFF); q.portOut(0x03D0, 0x00);
+            q._audioFrame();
+            const l = q.audioL[q.audioL.length - 1], r = q.audioR[q.audioR.length - 1];
+            assert(l > 0.25 && r < -0.25, 'front left up, rear right down: in the stereo out', `${l} ${r}`);
+            q.quazarOn = false; q.reset();
+            assert(q.portIn(0x00D0) === 0xFF, 'taken out: port 208 reads FF');
+        }
+
         section('CP/M: the files on a Pro-DOS disk');
         {
             const img = new Uint8Array(737280);

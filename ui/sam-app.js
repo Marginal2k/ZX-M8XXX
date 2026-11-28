@@ -51,6 +51,8 @@ export async function createSamApp(o) {
             if (proDosSystem(loadSamDisk(d))) proDos = d;
         }
     } catch (e) { /* then one opened on the page */ }
+    // Quazar Surround: in unless taken out on the Info tab
+    try { m.quazarOn = localStorage.getItem('zxm8-sam-quazar') !== '0'; } catch (e) { /* in */ }
     m.reset();
 
     // ---- screen ----

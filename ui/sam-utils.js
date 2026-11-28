@@ -82,6 +82,12 @@ function infoHtml(ports) {
        port 249; A8-A15 all high reads the cursor row (CNTRL, UP, DOWN, LEFT, RIGHT) and the mouse.
        Disks: drive 1 at 224-231, drive 2 at 240-247 (A0-A1 the VL1772 register, A2 the side).
        SAA1099: 511 (1FF) the register, 255 (FF) the data.</p></div>
+  <div class="info-section"><h4>Interfaces</h4>
+    <p><label><input type="checkbox" id="samQuazar"> Quazar Surround</label> on port 208 (D0):
+       OUT with B = 0-5 an 8-bit sample (80 silence) on DAC B, 0 / 1 front left / right, 2 / 3 rear
+       (mixed into the stereo out); IN with B = 0 its status (bit 7 set, bit 5 a latch set by an IN with
+       B = 2 and cleared by one with B = 3). Worked out from the games that use it; its 16-bit mode is not
+       known yet. Off, port 208 reads FF and the games that look for the card take the SAA.</p></div>
 </div>`;
 }
 
@@ -114,6 +120,13 @@ export async function createSamUtils({ root, app, machine: m, getDebugger, symbo
         }
     }
     document.getElementById('tools-saminfo').innerHTML = infoHtml(ports);
+    const qz = document.getElementById('samQuazar');
+    qz.checked = m.quazarOn;
+    qz.addEventListener('change', () => {
+        m.quazarOn = qz.checked;
+        try { localStorage.setItem('zxm8-sam-quazar', qz.checked ? '1' : '0'); } catch (e) { /* none */ }
+        say?.(`Quazar Surround ${qz.checked ? 'in' : 'out'}: reset or boot for a game to look for it again`);
+    });
 
     // the SAM's memory, as the tools want it
     const peek = (a) => { const s = m._suppressWatchpoints; m._suppressWatchpoints = true; const v = m.read(a & 0xFFFF); m._suppressWatchpoints = s; return v; };
