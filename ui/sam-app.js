@@ -4,6 +4,7 @@
 import { SamCoupe, FB_W, FB_H } from '../core/sam/sam.js';
 import { loadSamDisk, isSamDiskName, isProDosDisk, proDosSystem, cpmHasFile } from '../core/sam/sam-disk.js';
 import { MOTOR_ON } from '../core/sam/vl1772.js';
+import { orderDisks, diskLabel } from '../core/disk-set.js';
 import { ZipLoader } from '../core/loaders/zip.js';
 
 // PC key (KeyboardEvent.code) -> SAM key
@@ -262,27 +263,65 @@ export async function createSamApp(o) {
         }
     };
     const names = ['', ''];
+
+    // A set of disks for drive 1 (a zip with more than one, or several files
+    // chosen at once), in their names' order (core/disk-set.js); Prev / Next
+    // swap the disk in drive 1 as a hand would, the machine runs on. Each
+    // disk is kept as loaded, so what was written to it stays.
+    let set = null;                               // { items: [{ name, data, disk }], i }
+    const showSet = () => {
+        const d = o.diskSet;
+        if (!d) return;
+        if (d.box) d.box.style.display = set ? 'inline-flex' : 'none';
+        if (d.label) d.label.textContent = set ? `${set.i + 1}/${set.items.length} ${diskLabel(set.items[set.i].name)}` : '';
+        if (d.label && set) d.label.title = set.items.map((x, k) => `${k + 1}: ${x.name}`).join('\n');
+    };
+    const setDisk = (k) => {
+        if (!set) return;
+        set.i = (k + set.items.length) % set.items.length;
+        const it = set.items[set.i];
+        try { it.disk = it.disk || loadSamDisk(it.data); } catch (e) { say(`${it.name}: ${e.message}`); return; }
+        m.drives[0].insert(it.disk);
+        names[0] = it.name;
+        say(`drive 1: ${it.name}`);
+        showSet();
+    };
+    const makeSet = (files, first = null) => {
+        const items = orderDisks(files).map(x => ({ name: x.name, data: new Uint8Array(x.data), disk: null }));
+        set = items.length > 1 ? { items, i: Math.max(0, items.findIndex(x => x.name === first?.name)) } : null;
+        showSet();
+        return set ? set.items[set.i] : null;
+    };
+
     // file: a File, or anything with a name and arrayBuffer(); prefer: the
     // file in a zip to take (zxart's launchFilePath), else its first SAM disk
     const insert = async (file, drive, andBoot, prefer = '') => {
         try {
             let data = new Uint8Array(await file.arrayBuffer()), name = file.name;
+            if (drive === 0) { set = null; showSet(); }
             if (ZipLoader.isZip(data)) {
                 const files = (await ZipLoader.extract(data)).filter(f => isSamDiskName(f.name));
                 if (!files.length) throw new Error('no SAM disk in the ZIP');
                 const want = prefer.split(/[\\/]/).pop().toLowerCase();
                 let f = files.find(x => x.name.split('/').pop().toLowerCase() === want);
+                let cpmRelease = false;
                 if (!f) {
                     // a CP/M release: Pro-DOS's system disk and the game's disk
                     const disks = files.map(x => { try { return { x, d: loadSamDisk(new Uint8Array(x.data)) }; } catch (e) { return null; } }).filter(Boolean);
                     const sys = disks.find(e => proDosSystem(e.d));
                     const game = disks.find(e => isProDosDisk(e.d));
-                    if (sys && game) { proDos = new Uint8Array(sys.x.data); f = game.x; }
+                    if (sys && game) { proDos = new Uint8Array(sys.x.data); f = game.x; cpmRelease = true; }
+                }
+                // more than one disk: a set, the first in its order to boot
+                if (drive === 0 && !cpmRelease && files.length > 1) {
+                    const it = makeSet(files, f);
+                    if (it) f = it;
                 }
                 f = f || files[0];
                 data = new Uint8Array(f.data); name = f.name;
             }
             const disk = loadSamDisk(data);
+            if (set && set.items[set.i].name === name) set.items[set.i].disk = disk;
             if (proDosSystem(disk)) proDos = data;
             cpm = null;
             if (andBoot && drive === 0 && isProDosDisk(disk)) {
@@ -311,17 +350,35 @@ export async function createSamApp(o) {
             return null;
         }
     };
+    // several disks chosen or dropped at once: a set, its first booted
+    const insertMany = async (list, andBoot) => {
+        const disks = list.filter(f => isSamDiskName(f.name));
+        if (disks.length < 2) return list[0] ? (andBoot ? open(list[0], true) : insert(list[0], 0, false)) : null;
+        const files = await Promise.all(disks.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+        const first = orderDisks(files)[0];
+        const r = await insert({ name: first.name, arrayBuffer: async () => first.data.buffer.slice(first.data.byteOffset, first.data.byteOffset + first.data.length) }, 0, andBoot);
+        makeSet(files, first);
+        return r;
+    };
     (o.files || []).forEach((input, i) => input && on(input, 'change', () => {
-        if (input.files[0]) insert(input.files[0], i, i === 0);
+        const list = [...input.files];
+        if (i === 0 && list.length > 1) insertMany(list, true);
+        else if (list[0]) insert(list[0], i, i === 0);
         input.value = '';
     }));
     if (o.drop) {
         on(o.drop, 'dragover', (e) => e.preventDefault());
         on(o.drop, 'drop', (e) => {
             e.preventDefault();
-            const f = e.dataTransfer.files[0];
-            if (f) open(f, true);
+            const list = [...e.dataTransfer.files];
+            if (list.length > 1) insertMany(list, true);
+            else if (list[0]) open(list[0], true);
         });
+    }
+    if (o.diskSet) {
+        if (o.diskSet.prev) on(o.diskSet.prev, 'click', () => { setDisk(set ? set.i - 1 : 0); canvas.focus({ preventScroll: true }); });
+        if (o.diskSet.next) on(o.diskSet.next, 'click', () => { setDisk(set ? set.i + 1 : 0); canvas.focus({ preventScroll: true }); });
+        showSet();
     }
     if (o.save) on(o.save, 'click', () => {
         const disk = m.drives[0].disk;
@@ -376,6 +433,7 @@ export async function createSamApp(o) {
         offs.push(() => clearInterval(iv));
     }
 
-    return { machine: m, onFrame, open, insertTape, getNativeCanvas, diskName: () => names[0], setSound, pause: setPaused, isPaused: () => paused, draw, insert, boot, tickBoot, runFrames, destroy,
+    return { machine: m, onFrame, open, insertTape, getNativeCanvas, diskName: () => names[0],
+        diskSet: () => (set ? { names: set.items.map(x => x.name), index: set.i } : null), setDisk, insertMany, setSound, pause: setPaused, isPaused: () => paused, draw, insert, boot, tickBoot, runFrames, destroy,
              say, soundState: () => (audio ? audio.state : 'none') };
 }

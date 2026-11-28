@@ -26,7 +26,7 @@
     <div class="container">
         <div class="top-bar">
             <span class="sam-title">SAM Coupé</span>
-            <label class="btn-like toolbar-select" title="Open a disk (MGT, SAD, DSK, also .gz / .zip) into drive 1 and boot it">Disk 1…<input type="file" id="file1" hidden></label>
+            <label class="btn-like toolbar-select" title="Open a disk (MGT, SAD, DSK, also .gz / .zip) into drive 1 and boot it; several at once (or a zip of them) make a set to swap with the ◀ ▶ under the screen">Disk 1…<input type="file" id="file1" multiple hidden></label>
             <label class="btn-like toolbar-select" title="Open a disk into drive 2">Disk 2…<input type="file" id="file2" hidden></label>
             <button id="btnSave" class="toolbar-select" title="Save drive 1: an MGT, or an EDSK for a disk in its own format">Save disk 1</button>
             <label class="btn-like toolbar-select" title="Open a tape (TAP, TZX, WAV, also in a .zip) and LOAD &quot;&quot; it">Tape…<input type="file" id="tapeFile" hidden></label>
@@ -55,6 +55,11 @@
                         <option value="1">x1</option><option value="2">x2</option><option value="3">x3</option>
                     </select>
                     <button id="btnSound" title="Sound on / off">🔇</button>
+                    <span id="diskSet" style="display:none;align-items:center;gap:4px">
+                        <button id="btnDiskPrev" title="Put the set's previous disk into drive 1">◀ Disk</button>
+                        <span id="diskSetLabel" style="font-size:12px;color:var(--cyan)"></span>
+                        <button id="btnDiskNext" title="Put the set's next disk into drive 1">Disk ▶</button>
+                    </span>
                 </div>
                 <div class="sam-keys">
                     Alt = SYMBOL · Ctrl = CNTRL · F1–F9 / numpad = F1–F9 · F10 / Numpad0 = F0 · Ins or ] = EDIT · End = INV ·
@@ -122,6 +127,8 @@
             sound: document.getElementById('btnSound'),
             files: [document.getElementById('file1'), document.getElementById('file2')],
             save: document.getElementById('btnSave'),
+            diskSet: { box: document.getElementById('diskSet'), prev: document.getElementById('btnDiskPrev'),
+                       next: document.getElementById('btnDiskNext'), label: document.getElementById('diskSetLabel') },
             drop: document.body,
             romBase: q.get('roms') || 'roms/',
             tape: { file: document.getElementById('tapeFile'), play: document.getElementById('btnTapePlay'),

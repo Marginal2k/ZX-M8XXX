@@ -526,6 +526,18 @@
             assert(q.portIn(0x7C7F) === 0x33, 'Blue Alpha: port A reads back');
         }
 
+        section('Disk sets: their order by their names');
+        {
+            const { orderDisks, diskLabel, diskPlace } = await import('../core/disk-set.js');
+            const tosec = orderDisks(['NetWalk (1998) (Disk 3 of 3).trd', 'readme.mgt', 'NetWalk (1998) (Disk 1 of 3).trd', 'NetWalk (1998) (Disk 2 of 3).trd']);
+            assert(tosec.join('|') === 'NetWalk (1998) (Disk 1 of 3).trd|NetWalk (1998) (Disk 2 of 3).trd|NetWalk (1998) (Disk 3 of 3).trd|readme.mgt',
+                '(Disk N of M) gives the place, the rest after', tosec.join('|'));
+            assert(orderDisks(['s_hd-boot.dsk', 's10.dsk', 's2.dsk', 's1.dsk']).join(',') === 's1.dsk,s2.dsk,s10.dsk,s_hd-boot.dsk',
+                'else by name: numbers by their value, punctuation not counted');
+            assert(diskLabel('G (Disk 1 of 2) (Side B).dsk') === 'Disk 1 of 2 Side B' && diskLabel('dir/s1.dsk') === 's1.dsk', 'what a disk is called in its set');
+            assert(diskPlace('x (Side A).mgt').join() === '0,1' && diskPlace('x.mgt') === null, '(Side A) a place too; no place: null');
+        }
+
         section('The SAA as a DAC');
         {
             const q = new SamCoupe(); q.reset();
