@@ -93,6 +93,8 @@ export async function create(container, opts = {}) {
     let soundOn = opts.sound !== false;
     const hw = resolveHardware(opts.hardware || [], media ? media.runName : '');
     const machine = opts.machine && getMachineProfile(opts.machine) ? opts.machine : hw.machine;
+    // turbo=1|2|4 in the query: the Z80 at 3.5, 7 or 14 MHz, whatever the codes say
+    if ([1, 2, 4].includes(+opts.turbo)) hw.storage.zxm8_turbo = String(+opts.turbo);
     setStorageMemory(hw.storage);
     const spectrum = new Spectrum(canvas, { machineType: machine, tapeTrapsEnabled: true });
     spectrum.betaDiskEnabled = spectrum.profile.betaDiskDefault || hw.storage.zxm8_betaDisk === 'true';

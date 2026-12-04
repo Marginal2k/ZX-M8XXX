@@ -32,6 +32,7 @@ and leaves none of its own.
 | `controls` | `0`: no button bar. |
 | `touch`    | `1`/`0`: show the on-screen joystick. The default is on with a touch screen. |
 | `joy`      | Its type: `kempston`, `kempston8b`, `sinclair1`, `sinclair2`, `cursor`. The default follows `hw`. |
+| `turbo`    | `1`, `2` or `4`: the Z80 at 3.5, 7 or 14 MHz, over what `hw` says. |
 | `roms`     | The URL of the ROM directory. The default is `roms/`. |
 | `boot5`, `boot4` | The boot added to a TR-DOS disk that has none (see below). |
 
@@ -124,6 +125,9 @@ to fit.
     buttons port). A click on the screen captures it, and Esc lets it go.
   - `ulaplus` and `radastan` turn on ULAplus, and with it the ZX-UNO's
     Radastan 128x96 mode. A `zxuno` release runs on a 128K with both.
+  - `turbo` runs the Z80 at 7 MHz (x2): a release that wants a turbo almost
+    always means that. Not on the Scorpion TURBO+ and GMX, whose programs
+    switch their own turbo.
   - `flashcolor` turns on FLASH-COLOUR:
     attribute bit 7 no longer blinks; such a cell has a black paper and an
     ink mixed from its ink and paper (as zxart.ee shows Flash pictures).

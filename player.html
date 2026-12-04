@@ -18,6 +18,7 @@
       flash    0: real-time tape loading
       sound    0: start muted
       controls 0: no button bar
+      turbo    1 / 2 / 4: the Z80 at 3.5, 7 or 14 MHz (zxart's code turbo: 7 MHz)
       touch    1 / 0: show the on-screen joystick (default: on a touch screen)
       joy      its type: kempston, kempston8b, sinclair1, sinclair2, cursor
       roms     the ROM directory URL (default roms/)
@@ -54,6 +55,7 @@
             controls: flag('controls'),
             touch: flag('touch'),
             touchType: q.get('joy') || '',
+            turbo: q.get('turbo') || '',
             romBase: q.get('roms') || 'roms/',
             boot5: q.get('boot5') || '',
             boot4: q.get('boot4') || '',

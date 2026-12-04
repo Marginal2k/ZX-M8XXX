@@ -121,6 +121,10 @@
                    h.joystick === 'sinclair1' && h.storage.zxm8_ulaplus === 'true', 'sound, joystick and ULAplus codes', JSON.stringify(h));
             h = resolveHardware(['pentagon128', 'dmausc', 'trdos'], 'x.scl');
             assert(h.machine === 'pentagon' && h.storage.zxm8_dmaUsc === 'true' && !h.unsupported.includes('dmausc'), 'dmausc: the DMA Ultra Sound Card', JSON.stringify(h));
+            h = resolveHardware(['pentagon128', 'turbo', 'dmausc'], 'x.scl');
+            assert(h.storage.zxm8_turbo === '2' && !h.unsupported.includes('turbo'), 'turbo: 7 MHz', JSON.stringify(h));
+            h = resolveHardware(['scorpion1024', 'turbo'], 'x.scl');
+            assert(!h.storage.zxm8_turbo, 'turbo on the Scorpion TURBO+: left to the program', JSON.stringify(h));
             h = resolveHardware(['zx128', 'tsfm'], 'x.tap');
             assert(h.storage.zxm8_tsfm === 'true' && h.storage.zxm8_turboSound === 'true', 'tsfm: TurboSound FM (on TurboSound)');
             h = resolveHardware(['zx48', 'disciple'], 'x.mgt');

@@ -149,6 +149,10 @@ export function resolveHardware(codes = [], fileName = '') {
     if (use('ulaplus') | use('radastan') | has.has('zxuno')) storage.zxm8_ulaplus = 'true';
     // FLASH-COLOUR (bit 7 = black paper, mixed ink)
     if (use('flashcolor')) storage.zxm8_flashColor = 'true';
+    // turbo: the release wants (or can use) a faster Z80, which nine times in
+    // ten means 7 MHz. The Scorpion TURBO+ and GMX switch their own turbo from
+    // the program, so it is left to them there.
+    if (use('turbo') && !['scorpiontb', 'scorpiongmx'].includes(machine)) storage.zxm8_turbo = '2';
 
     // 128 MIDI out (AY port A): played on the player's built-in synth
     const midi = !!use('midi');
