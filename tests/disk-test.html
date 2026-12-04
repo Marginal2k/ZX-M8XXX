@@ -751,6 +751,26 @@
         assert(disk[offset] === 0xFF, 'written data[0] = 0xFF');
         assert(disk[offset + 255] === 0x00, 'written data[255] = 0x00');
 
+        section('BetaDisk - Write Sector with no data: Lost Data');
+        {
+            // TR-DOS 5.0x ORs B into its seek command: a 161-sector read issues
+            // #B9 (Write Sector) and waits for INTRQ. The WD1793 ends a write
+            // whose first byte never comes with Lost Data; nothing is written.
+            const off = bd.getSectorOffset(1, 0, 2);
+            disk[off] = 0x5A;
+            bd.sector = 2;
+            bd.write(0x1F, 0xA0);
+            let sys = 0, polls = 0;
+            while (!(sys & 0x80) && polls < 50) { sys = bd.read(0xFF); polls++; }
+            assert((sys & 0x80) && !bd.writing, 'only $FF polled: the write ends, INTRQ', `${polls} polls`);
+            assert((bd.read(0x1F) & bd.LOST_DATA) !== 0, 'with Lost Data in the status');
+            assert(disk[off] === 0x5A, 'and the sector is left as it was');
+            // a real write loop polls $FF, sees DRQ and writes: not cut short
+            bd.write(0x1F, 0xA0);
+            for (let i = 0; i < 256; i++) { bd.read(0xFF); bd.write(0x7F, 0x33); }
+            assert(disk[off] === 0x33 && bd.intrq, 'a write loop that feeds each DRQ still writes the sector');
+        }
+
         section('BetaDisk - Multi-sector read');
 
         // Write identifiable data to sectors 1 and 2

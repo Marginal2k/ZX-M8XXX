@@ -776,6 +776,25 @@ import { createRotationClock } from './disk-rotation.js';
                             }
                         }
                     }
+                    // The same for Write Sector: the WD1793 gives the CPU a few
+                    // byte times to load the first byte; if none comes, the command
+                    // ends with Lost Data and INTRQ and nothing is written. TR-DOS
+                    // 5.0x relies on it: its seek ORs whatever is in B into the
+                    // command, so a 161-sector read (B = #A1) issues #B9, a Write
+                    // Sector, and then just waits for INTRQ (Dizzy's DMA USC loader).
+                    // Counted as polls of this register with no byte written; a real
+                    // write loop writes a byte after each poll that shows DRQ.
+                    if (this.writing && !this.formatting && this.dataBuffer && this.dataPos === 0) {
+                        this._sysReadsSinceData = (this._sysReadsSinceData || 0) + 1;
+                        if (this._sysReadsSinceData >= 8) {
+                            this.writing = false;
+                            this.multiSector = false;
+                            this.dataBuffer = null;
+                            this.status |= this.LOST_DATA;
+                            this.status &= ~(this.BUSY | this.DRQ);
+                            this.intrq = true;
+                        }
+                    }
                     this._formatPoll();
                     let sys = 0;
                     if (this.intrq) sys |= 0x80;        // INTRQ
@@ -832,6 +851,7 @@ import { createRotationClock } from './disk-rotation.js';
                     if (this.writing && this.dataBuffer && this.dataPos < this.dataLen) {
                         this.dataBuffer[this.dataPos++] = value;
                         this._fmtPolls = 0;
+                        this._sysReadsSinceData = 0;
                         if (this.formatting && this.rotation) {
                             this._fmtLastByte = this.rotation.now();
                             this._fmtByteDue = ++this._fmtBytesIn === 1
