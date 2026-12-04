@@ -119,6 +119,8 @@
             assert(h.storage.zxm8_turboSound === 'true' && h.storage.zxm8_gs === 'true' && h.storage.zxm8_saa === 'true' &&
                    h.storage.zxm8_dacType === 'covox' && h.storage.zxm8_covoxPort === 'FB' &&
                    h.joystick === 'sinclair1' && h.storage.zxm8_ulaplus === 'true', 'sound, joystick and ULAplus codes', JSON.stringify(h));
+            h = resolveHardware(['pentagon128', 'dmausc', 'trdos'], 'x.scl');
+            assert(h.machine === 'pentagon' && h.storage.zxm8_dmaUsc === 'true' && !h.unsupported.includes('dmausc'), 'dmausc: the DMA Ultra Sound Card', JSON.stringify(h));
             h = resolveHardware(['zx128', 'tsfm'], 'x.tap');
             assert(h.storage.zxm8_tsfm === 'true' && h.storage.zxm8_turboSound === 'true', 'tsfm: TurboSound FM (on TurboSound)');
             h = resolveHardware(['zx48', 'disciple'], 'x.mgt');
@@ -183,6 +185,10 @@
                 const r = await play('url=headless/saa/krunel2068_en.tap&hw=zx128,saa', 1500);
                 assert(r && r.s.machineType === '128k' && r.s.saaOn && r.s.cpu.pc >= 0x8000, 'a tape: loaded and running by itself, with the SAA', r && r.s.cpu.pc.toString(16));
             } else skip('headless/saa/krunel2068_en.tap not present');
+            if (await ok('../headless/dmausc/DARTSDMA.SCL')) {
+                const r = await play('url=headless/dmausc/DARTSDMA.SCL&hw=pentagon512,trdos,dmausc', 0);
+                assert(r && r.s.uscOn && r.s.machineType === 'pentagon1024', 'a DMA USC release: the card is in', r && r.msg);
+            } else skip('headless/dmausc/DARTSDMA.SCL not present');
             if (await ok('../headless/tsfm/tech_support.sna')) {
                 const r = await play('url=headless/tsfm/tech_support.sna&hw=zx128,tsfm', 50);
                 // keyed at some moment: between two notes none may be

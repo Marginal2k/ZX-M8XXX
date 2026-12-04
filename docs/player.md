@@ -110,6 +110,8 @@ to fit.
   - `gs` and `ngs` are General Sound (`roms/gs105b.rom`). So is `covoxgs`:
     the program itself switches the GS into its Covox mode.
   - `saa` is the SAA1099.
+  - `dmausc` is the DMA Ultra Sound Card (WitchCraft): four DACs fed by an
+    8237 DMA from memory, on ports #xx77.
   - `covoxfb` and `covoxdd` are a Covox on port FB or DD.
   - `soundrive` is the Soundrive; `specdrum` and `cheetah` are the SpecDrum.
   - `midi` sends the 128's MIDI out (AY port A) to the built-in synth. While
