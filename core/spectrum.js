@@ -79,6 +79,7 @@ import { parseDck, DCK_BANK_DOCK, DCK_BANK_EXROM } from './timex.js';
 import { UartDecoder, MidiAssembler, MIDI_BAUD, MIDI_TX_BIT } from './midi.js';
 import { SAA1099, SAA_CLOCK } from './saa1099.js';
 import { GeneralSound } from './gs.js';
+import { DmaUsc } from './dma-usc.js';
 import { YM2203FM, YM2203Timers } from './ym2203.js';
 import { Disassembler } from './disasm.js';
 import { Mc146818 } from './cmos.js';
@@ -249,6 +250,13 @@ import { Nvram24c16 } from './nvram.js';
             this.dacLevels = [0x80, 0x80, 0x80, 0x80];
             this.dacChanges = [];
             this._dacStart = this.dacLevels.slice();
+            // DMA Ultra Sound Card (core/dma-usc.js): its four channels play on
+            // the DAC's four (A/B left, C/D right), its ports are #xx77
+            this.uscOn = storageGet('zxm8_dmaUsc') === 'true';
+            this.usc = new DmaUsc({
+                ram: (page) => (this.memory && this.memory.profile.ramPages > 1 && this.memory.ram[page]) || null,
+                onLevel: (c, v, t) => this._uscLevel(c, v, t),
+            });
             // SAA1099 (ZXM-SoundCard, as in Xpeccy / Unreal Speccy): $01FF
             // selects a register, $00FF writes it. The writes are kept per frame
             // with their T-state and played into the chip by the audio, which
@@ -295,6 +303,7 @@ import { Nvram24c16 } from './nvram.js';
             
             this.cpu.portRead = this.portRead.bind(this);
             this.cpu.portWrite = this.portWrite.bind(this);
+            this.cpu.intVector = () => this._intVector();
             
             this.timing = this.ula.getTiming();
             this.micRecorder.setTstatesPerFrame(this.timing.tstatesPerFrame);
@@ -1713,6 +1722,7 @@ import { Nvram24c16 } from './nvram.js';
             }
             this._gamaMode = 0x9B; this._gamaPortC = 0;     // Didaktik Gama 8255: all inputs
             if (this.dacLevels) this.dacLevels.fill(0x80);
+            if (this.usc) this.usc.reset();
             // MIDI out: a note held at reset would never get its Note Off, so
             // All Notes Off on every channel, and the UART starts afresh
             if (this.midiEnabled) {
@@ -2297,7 +2307,47 @@ import { Nvram24c16 } from './nvram.js';
             this.gs.specClock = this._gsSpecClock();
         }
 
-        /** SAA1099 on or off (it starts silent) */
+        /** DMA Ultra Sound Card in or out (it starts cleared, all masked) */
+        setUsc(on) {
+            this.uscOn = !!on;
+            this.usc.reset();
+            this.dacLevels.fill(0x80);
+        }
+
+        // a DMA USC channel's new level, at an absolute T-state: on the DACs
+        _uscLevel(c, v, t) {
+            this.dacLevels[c] = v;
+            this.dacChanges.push({ tStates: t - this._diskClockBase, ch: c, value: v });
+        }
+
+        // the card's transfers up to now: their time comes off the CPU's
+        _uscRun() {
+            const stolen = this.usc.run(this.absTStates());
+            if (stolen) this.cpu.tStates += stolen;
+        }
+
+        // After each instruction (or HALT cycle) while the card is in: its
+        // transfers due, then its interrupt, if it asks and the CPU takes one
+        _uscTick() {
+            if (this.absTStates() >= this.usc.due) this._uscRun();
+            if (this.usc.irqPending && this.cpu.iff1 && !this.cpu.eiPending) {
+                this._uscIntFromCard = true;
+                this._addCpuT(this.cpu.interrupt());
+                this._uscIntFromCard = false;
+            }
+        }
+
+        // The byte on the bus when the CPU takes an interrupt (cpu.intVector):
+        // the ULA's floating #FF, or the DMA USC's vector; -1 holds back a
+        // frame interrupt the card's mask (#F777 bit 3) has masked
+        _intVector() {
+            if (!this.uscOn) return 0xff;
+            if (this._uscIntFromCard) return this.usc.ack(false);
+            if (this.usc.frameMasked) return -1;
+            return this.usc.ack(true);
+        }
+
+                /** SAA1099 on or off (it starts silent) */
         setSaa(on) {
             this.saaOn = !!on;
             this.saa.reset();
@@ -2541,8 +2591,11 @@ import { Nvram24c16 } from './nvram.js';
                 const betaDiskActive = this._isBetaDiskActive();
 
 
+                let uscRead = null;
                 if (this._isGmxPort(port)) {
                     result = this._gmxRead(port & 0xFFFF);
+                } else if (this.uscOn && lowByte === 0x77 && (uscRead = this.usc.in(port, this.absTStates())) !== null) {
+                    result = uscRead;                    // DMA Ultra Sound Card
                 } else if (this.gsOn && this.gs.rom && (lowByte & 0xF7) === 0xB3) {
                     // General Sound: $BB status, $B3 data from the GS
                     this.gs.syncTo(this.cpu.tStates);
@@ -2885,6 +2938,9 @@ import { Nvram24c16 } from './nvram.js';
 
             // Scorpion GMX: #00 (any high byte) and its #xxFD ports
             if (this.profile.gmx && this._gmxWrite(port & 0xFFFF, val)) return;
+
+            // DMA Ultra Sound Card: low byte #77, A11-A8 its chip
+            if (this.uscOn && lowByte === 0x77 && this.usc.out(port, val, this.absTStates())) return;
 
             // CMOS clock: Gluk (Pentagon) and SMUC (Scorpion)
             if (this.rtcEnabled) {
@@ -3496,6 +3552,7 @@ import { Nvram24c16 } from './nvram.js';
                     this.cpu.incR();
                     if (this._fdd3000PagingEnabled) this.fdd3000.step();   // the station keeps going
                     this.cpu.instructionCount++;  // HALT NOP is an M1 cycle for RZX
+                    if (this.uscOn) this._uscTick();        // the DMA USC: its requests, its interrupt
                     if (this.profiler.enabled) {
                         const _pcKey = this.getAutoMapKey(this.cpu.pc);
                         const _haltTsCost = this.cpu.tStates - _haltTsBefore;
@@ -3573,6 +3630,8 @@ import { Nvram24c16 } from './nvram.js';
                     this.cpu.execute();
                     this._inCpuExecution = false;
                     if (this._turboMul > 1) this._turboSpend(_tsBefore);
+                    // DMA Ultra Sound Card: its requests due by now
+                    if (this.uscOn) this._uscTick();
                     // FDD 3000: out once the RET at $0604 has run; its station's
                     // Z80 runs along, one instruction per ours (two every fifth)
                     if (this._fdd3000PagingEnabled) {
@@ -3889,6 +3948,10 @@ import { Nvram24c16 } from './nvram.js';
             // General Sound: run it to the end of the frame
             if (this.gsOn) this.gs.endFrame(tstatesPerFrame);
 
+            // DMA Ultra Sound Card: its transfers to the frame's end, so its
+            // levels are in this frame's sound
+            if (this.uscOn) this.cpu.tStates += this.usc.run(this._diskClockBase + tstatesPerFrame);
+
             // Process AY + beeper + tape audio for this frame (skip at high speeds - audio would be meaningless)
             if (this.audio && this.audio.enabled && !this.audioSuppressed && this.speed > 0 && this.speed <= 200) {
                 // Get tape audio from tape player (if playing and enabled)
@@ -3903,7 +3966,7 @@ import { Nvram24c16 } from './nvram.js';
                 // Pass tape audio changes (ROM doesn't echo tape signal to speaker)
                 this.audio.processFrame(tstatesPerFrame, this.beeperChanges, this.beeperLevel, tapeAudioChanges, this.ayChanges, this.ayStateSnapshot,
                     { ay2: this.turboSound ? this.ay2 : null, ay2Snapshot: this.ay2StateSnapshot,
-                      dacChanges: this.dacChanges, dacStart: this._dacStart, dacOn: this.dacType !== 'none',
+                      dacChanges: this.dacChanges, dacStart: this._dacStart, dacOn: this.dacType !== 'none' || this.uscOn,
                       saa: this.saaOn ? this.saa : null, saaChanges: this.saaChanges,
                       gs: this.gsOn && this.gs.rom ? this.gs : null,
                       fm: this.tsfm && this.turboSound ? this.fm : null, fmOn: this._fmOn, fmChanges: this.fmChanges, fmClock: this._fmMasterClock() });
@@ -4172,6 +4235,7 @@ import { Nvram24c16 } from './nvram.js';
                     this.cpu.incR();
                     if (this._fdd3000PagingEnabled) this.fdd3000.step();   // the station keeps going
                     this.cpu.instructionCount++;  // HALT NOP counts as M1 cycle
+                    if (this.uscOn) this._uscTick();        // the DMA USC: its requests, its interrupt
                     if (this.profiler.enabled) {
                         const _pcKey = this.getAutoMapKey(this.cpu.pc);
                         const _hlHaltTsCost = this.cpu.tStates - _hlHaltTsBefore;
@@ -4212,6 +4276,7 @@ import { Nvram24c16 } from './nvram.js';
                     this.cpu.execute();
                     this._inCpuExecution = false;
                     if (this._turboMul > 1) this._turboSpend(_hlTsBefore);
+                    if (this.uscOn) this._uscTick();
                     // FDD 3000: out once the RET at $0604 has run; its station's
                     // Z80 runs along, one instruction per ours (two every fifth)
                     if (this._fdd3000PagingEnabled) {
@@ -4335,6 +4400,10 @@ import { Nvram24c16 } from './nvram.js';
             // General Sound: run it to the end of the frame
             if (this.gsOn) this.gs.endFrame(tstatesPerFrame);
 
+            // DMA Ultra Sound Card: its transfers to the frame's end, so its
+            // levels are in this frame's sound
+            if (this.uscOn) this.cpu.tStates += this.usc.run(this._diskClockBase + tstatesPerFrame);
+
             // Process AY + beeper + tape audio for this frame (skip at high speeds - audio would be meaningless)
             if (this.audio && this.audio.enabled && !this.audioSuppressed && this.speed > 0 && this.speed <= 200) {
                 // Get tape audio from tape player (if playing and enabled)
@@ -4349,7 +4418,7 @@ import { Nvram24c16 } from './nvram.js';
                 // Pass tape audio changes (ROM doesn't echo tape signal to speaker)
                 this.audio.processFrame(tstatesPerFrame, this.beeperChanges, this.beeperLevel, tapeAudioChanges, this.ayChanges, this.ayStateSnapshot,
                     { ay2: this.turboSound ? this.ay2 : null, ay2Snapshot: this.ay2StateSnapshot,
-                      dacChanges: this.dacChanges, dacStart: this._dacStart, dacOn: this.dacType !== 'none',
+                      dacChanges: this.dacChanges, dacStart: this._dacStart, dacOn: this.dacType !== 'none' || this.uscOn,
                       saa: this.saaOn ? this.saa : null, saaChanges: this.saaChanges,
                       gs: this.gsOn && this.gs.rom ? this.gs : null,
                       fm: this.tsfm && this.turboSound ? this.fm : null, fmOn: this._fmOn, fmChanges: this.fmChanges, fmClock: this._fmMasterClock() });
@@ -10329,6 +10398,7 @@ import { Nvram24c16 } from './nvram.js';
             this.ula.cpu = this.cpu;  // For debug access to CPU state
             this.cpu.portRead = this.portRead.bind(this);
             this.cpu.portWrite = this.portWrite.bind(this);
+            this.cpu.intVector = () => this._intVector();
             this.setupContention();  // Setup contention for new machine type
             this.timing = this.ula.getTiming();
             this.micRecorder.setTstatesPerFrame(this.timing.tstatesPerFrame);

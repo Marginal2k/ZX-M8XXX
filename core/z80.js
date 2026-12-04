@@ -312,6 +312,14 @@
             if (!this.iff1) {
                 return 0;
             }
+            // A device on the bus may answer the acknowledge (a vector for
+            // IM 2), or hold this interrupt back: intVector() gives the byte,
+            // or -1 for none (the interrupt is masked, nothing happens)
+            let busByte = 0xff;
+            if (this.intVector) {
+                busByte = this.intVector();
+                if (busByte < 0) return 0;
+            }
 
             const wasHalted = this.halted;
             const oldPC = this.pc;
@@ -338,7 +346,7 @@
                 case 2:
                     // Interrupt push has no internal cycle - it follows the acknowledge directly
                     this.push(this.pc, true);
-                    const vector = (this.i << 8) | 0xff;
+                    const vector = (this.i << 8) | busByte;
                     this.pc = this.readWord(vector);
                     this.memptr = this.pc;
                     if (this.debugInterrupts) console.log(`[INT] IM2: wasHalted=${wasHalted}, oldPC=${oldPC.toString(16)}, vector=${vector.toString(16)}, newPC=${this.pc.toString(16)}, T=${this.tStates}`);

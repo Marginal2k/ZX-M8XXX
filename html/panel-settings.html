@@ -375,6 +375,9 @@
                         <label class="checkbox-label" style="margin-left: 15px;" title="SAA1099 (ZXM-SoundCard, as in Xpeccy and Unreal Speccy): 6 channels, 8 MHz, stereo. OUT $01FF selects a register, OUT $00FF writes it. Not on the Timex machines ($FF is the SCLD's), silent while TR-DOS is paged in.">
                             <input type="checkbox" id="chkSaa"> SAA1099
                         </label>
+                        <label class="checkbox-label" style="margin-left: 15px;" title="DMA Ultra Sound Card (WitchCraft): an i8237 DMA plays samples from RAM on four 8-bit DACs (A/B left, C/D right), each at the rate of an i8253 timer and a 6-bit volume. Ports #xx77: #xC77 the 8237, #x777 the banks (64K = 4 Pentagon pages), #xD77/#xE77 the timers, #xF77 the volumes. Each transfer takes 4 T from the CPU. Its interrupts are not emulated yet.">
+                            <input type="checkbox" id="chkDmaUsc"> DMA USC
+                        </label>
                     </div>
                     <div class="settings-row">
                         <label class="checkbox-label" title="General Sound: a Z80 at 12 MHz with its own ROM and RAM, four 8-bit DACs. Port $BB: command / status, $B3: data. ROMs: roms/gs104.rom, gs105a.rom, gs105b.rom (32KB).">

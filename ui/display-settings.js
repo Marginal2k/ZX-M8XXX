@@ -191,6 +191,15 @@ export function initDisplaySettings({ getSpectrum, showMessage, getHandleLoadRes
             storageSet('zxm8_saa', chkSaa.checked);
             showMessage(chkSaa.checked ? 'SAA1099 on ($01FF register, $00FF data)' : 'SAA1099 off');
         });
+        const chkDmaUsc = document.getElementById('chkDmaUsc');
+        if (chkDmaUsc) {
+            chkDmaUsc.checked = !!getSpectrum().uscOn;
+            chkDmaUsc.addEventListener('change', () => {
+                getSpectrum().setUsc(chkDmaUsc.checked);
+                storageSet('zxm8_dmaUsc', chkDmaUsc.checked);
+                showMessage(chkDmaUsc.checked ? 'DMA Ultra Sound Card on (ports #xx77)' : 'DMA Ultra Sound Card off');
+            });
+        }
         const applyDac = () => {
             const sp = getSpectrum();
             const hexOr = (txt, d) => { const v = parseInt(txt.value, 16); return Number.isFinite(v) ? v : d; };

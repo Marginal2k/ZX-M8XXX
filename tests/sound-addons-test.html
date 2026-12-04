@@ -146,6 +146,65 @@
                 'reset returns the DACs to silence ($80, not 0)',
                 'moved ' + moved + ', now ' + sp.dacLevels.join());
 
+            section('DMA Ultra Sound Card');
+            {
+                const prevUsc = sp.uscOn;
+                sp.setDac('none');
+                sp.setUsc(false);
+                sp.portWrite(0xDC77, 0); sp.portWrite(0x0C77, 0x34); sp.portWrite(0x0C77, 0x12);
+                assert(sp.usc.ch[0].base === 0, 'off: #0C77 is not the card\'s');
+                sp.setUsc(true);
+                // the docs' test: master clear, a word into #0C77, read it back
+                sp.portWrite(0xDC77, 0); sp.portWrite(0x0C77, 0x34); sp.portWrite(0x0C77, 0x12);
+                const d1 = sp.portRead(0x0C77), d2 = sp.portRead(0x0C77);
+                assert(d1 === 0x34 && d2 === 0x12, 'found as its programs find it: #0C77 reads back what was written', `${d1} ${d2}`);
+                // the docs' player: channel 0 from bank 1 (pages 4-7) at 0, a ramp,
+                // looped (mode #58), its timer (#3D77, mode 2) every 3500 T: 1 kHz
+                const page = sp.memory.ram[4];
+                for (let i = 0; i < 256; i++) page[i] = i;
+                const out = (p, v) => sp.portWrite(p, v);
+                out(0x8C77, 0); out(0xBC77, 0x58); out(0x0777, 1); out(0xCC77, 0);
+                out(0x0C77, 0); out(0x0C77, 0); out(0x1C77, 255); out(0x1C77, 0);
+                out(0x3F77, 63); out(0xFD77, 0x34); out(0x3D77, 3500 & 0xFF); out(0x3D77, 3500 >> 8);
+                out(0xAC77, 0);
+                sp.dacChanges = [];
+                const t0 = sp.absTStates();
+                sp.cpu.tStates += 35000;                       // ten periods on
+                sp._uscRun();
+                const ch0 = sp.dacChanges.filter(c => c.ch === 0);
+                assert(ch0.length === 10 && ch0.map(c => c.value).join() === '0,1,2,3,4,5,6,7,8,9',
+                    'ten pulses, ten bytes of the ramp on channel A, in order', ch0.map(c => c.value).join());
+                const gaps = ch0.slice(1).map((c, i) => c.tStates - ch0[i].tStates);
+                assert(gaps.every(g => g === 3500), 'each at its timer\'s pulse, 3500 T apart', gaps.join());
+                assert(sp.cpu.tStates === t0 - sp._diskClockBase + 35000 + 10 * 4, 'each transfer takes 4 T from the CPU');
+                out(0x3F77, 31);
+                assert(sp.dacLevels[0] === 0x80 + Math.round((9 - 0x80) * 31 / 63), 'volume #3F77: the level about $80, scaled', sp.dacLevels[0]);
+                out(0xAC77, 4);                                // channel 0 masked
+                sp.dacChanges = [];
+                sp.cpu.tStates += 35000; sp._uscRun();
+                assert(sp.dacChanges.length === 0, 'masked (#AC77 bit 2): no transfers');
+                const st = sp.portRead(0x8C77);
+                assert((st & 0x10) !== 0, 'status #8C77: channel 0\'s request stands while it is masked', st.toString(16));
+                // interrupts (the journal, "Radiolyubitel. Vash komp'yuter" 5/2000)
+                sp.setUsc(true);
+                assert(sp._intVector() === 0xFF, 'reset: the frame interrupt on, its vector #FF');
+                out(0xF777, 0x0A);                             // first timer on, frame off (as Rambo)
+                assert(sp._intVector() === -1, 'mask bit 3 set: the frame interrupt is held back');
+                out(0xFD77, 0xB4); out(0xBD77, 100); out(0xBD77, 0);   // first 8253, counter 2: 100 ticks of 1.75 MHz
+                sp.cpu.tStates += 250; sp._uscRun();
+                assert(sp.usc.irqPending, 'the first timer\'s counter 2 asks for an interrupt');
+                sp._uscIntFromCard = true;
+                const v1 = sp._intVector(); sp._uscIntFromCard = false;
+                assert(v1 === 0x5F && !sp.usc.irqPending, 'its vector #5F (bit 5 clear), the request cleared on the acknowledge', v1.toString(16));
+                out(0xF777, 0x01);                             // end of transfer on, frame on
+                out(0xBC77, 0x48); out(0xCC77, 0); out(0x1C77, 0); out(0x1C77, 0);   // one byte, no loop
+                out(0xFD77, 0x34); out(0x3D77, 100); out(0x3D77, 0); out(0xAC77, 0);
+                sp.cpu.tStates += 3600; sp._uscRun();
+                assert(sp._intVector() === 0xEF, 'the frame and an end of a transfer together: #EF');
+                out(0xF777, 0x00);
+                sp.setUsc(prevUsc);
+            }
+
             sp.setTurboSound(prev.ts);
             sp.setDac(prev.dac, prev.port, [0x0F, 0x4F]);
         }
