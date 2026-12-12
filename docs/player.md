@@ -42,10 +42,20 @@ takes them only from its parent window:
 - `{zxm8: 'fullscreen', on: true}`
 - `{zxm8: 'sound', on: false}`
 - `{zxm8: 'screenshot', type: 'image/png'}`: the player answers with
-  `{zxm8: 'screenshot', blob}`.
+  `{zxm8: 'screenshot', blob}` With `type: 'scr'` the blob is the
+  6912 bytes of the screen shown (bank 5 or 7), a .scr file.
 
 As it works, the player posts `{zxm8: 'status', text, kind}` to the host.
 `kind` is `info`, `error` or `ready`.
+
+## Serving it
+
+`python build-player.py OUT` copies the player and only what it needs into
+one folder: `player.html`, the modules it imports, its stylesheets,
+`lib/pako.min.js`, `data/boot/` and the ROMs the code names (from `roms/`,
+which is not in the repository, under the names the code asks for). The
+folder is served as it is, e.g. as `/libs/zxm8/` on zxart.ee, where its
+engine opens `player.html` in a frame.
 
 ## As a module
 

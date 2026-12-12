@@ -561,7 +561,13 @@ export async function create(container, opts = {}) {
             document.exitFullscreen().catch(() => {});
         }
     }
+    // A picture of the canvas, or with type 'scr' the 6912 bytes of the screen
+    // the ULA shows (what zxart.ee takes as a "standard" screenshot)
     function screenshot(type = 'image/png') {
+        if (type === 'scr') {
+            const { ram, offset } = spectrum.memory.getScreenBase();
+            return Promise.resolve(new Blob([ram.slice(offset, offset + 6912)], { type: 'application/octet-stream' }));
+        }
         return new Promise(res => canvas.toBlob(res, type));
     }
     let destroyed = false;

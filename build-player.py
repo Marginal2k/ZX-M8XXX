@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Copy the player and only what it needs into one folder, for a site to serve.
+
+    python build-player.py [OUT]          (default: dist/player)
+
+What goes in:
+  player.html, and every module it imports (followed through the import
+  graph, static and dynamic), the stylesheets it links and their @imports,
+  lib/pako.min.js, data/boot/*, and the ROMs from roms/ that the copied code
+  names. roms/ is not in the repository: the ROMs are whatever this checkout
+  holds, and whoever serves the folder decides whether they may.
+
+The folder is served as it is: the player fetches roms/ and data/boot/ next to
+player.html.
+"""
+import os
+import re
+import shutil
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+IMPORT_RE = re.compile(r"""(?:\bimport\s*(?:[\w*{}\s,]+?\s*from\s*)?|\bimport\s*\(\s*|\bexport\s*[\w*{}\s,]+?\s*from\s*)['"](\.{1,2}/[^'"]+)['"]""")
+CSS_IMPORT_RE = re.compile(r"""@import\s+(?:url\()?['"]([^'"]+)['"]""")
+LINK_RE = re.compile(r"""<(?:link[^>]+href|script[^>]+src)=["']([^"':]+)["']""")
+
+
+def follow_js(start_files):
+    seen, todo = set(), list(start_files)
+    while todo:
+        rel = todo.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        src = open(os.path.join(ROOT, rel), encoding='utf-8').read()
+        for spec in IMPORT_RE.findall(src):
+            dep = os.path.normpath(os.path.join(os.path.dirname(rel), spec)).replace('\\', '/')
+            if os.path.isfile(os.path.join(ROOT, dep)):
+                todo.append(dep)
+    return seen
+
+
+def follow_css(start_files):
+    seen, todo = set(), list(start_files)
+    while todo:
+        rel = todo.pop()
+        if rel in seen or not os.path.isfile(os.path.join(ROOT, rel)):
+            continue
+        seen.add(rel)
+        src = open(os.path.join(ROOT, rel), encoding='utf-8').read()
+        for spec in CSS_IMPORT_RE.findall(src):
+            todo.append(os.path.normpath(os.path.join(os.path.dirname(rel), spec)).replace('\\', '/'))
+    return seen
+
+
+def main():
+    out = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'dist', 'player'))
+    if os.path.exists(out):
+        shutil.rmtree(out)
+    html = open(os.path.join(ROOT, 'player.html'), encoding='utf-8').read()
+    linked = LINK_RE.findall(html)
+    inline = [os.path.normpath(s).replace('\\', '/') for s in IMPORT_RE.findall(html)]
+    js = follow_js(inline + [p for p in linked if p.endswith('.js') and p.startswith(('ui/', 'core/'))])
+    css = follow_css([p for p in linked if p.endswith('.css')])
+    files = {'player.html'} | js | css | {p for p in linked if p.startswith('lib/')}
+    boot = os.path.join(ROOT, 'data', 'boot')
+    files |= {'data/boot/' + f for f in os.listdir(boot)}
+
+    # The ROMs the copied code names, copied under the name the code uses: a
+    # checkout on Windows may hold 48.ROM where the code asks for 48.rom, and
+    # the server's file names are case-sensitive
+    code = ''.join(open(os.path.join(ROOT, f), encoding='utf-8').read() for f in js)
+    named = set(re.findall(r"""['"]([\w.+-]+\.rom)['"]""", code, re.I))
+    roms_dir = os.path.join(ROOT, 'roms')
+    on_disk = {f.lower(): f for f in os.listdir(roms_dir)} if os.path.isdir(roms_dir) else {}
+    roms = {n: on_disk[n.lower()] for n in named if n.lower() in on_disk}
+    copies = {rel: rel for rel in files}
+    copies.update({'roms/' + n: 'roms/' + f for n, f in roms.items()})
+
+    size = 0
+    for rel, src in sorted(copies.items()):
+        dst = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(ROOT, src), dst)
+        size += os.path.getsize(dst)
+    files = copies
+    print(f'{len(files)} files ({len(js)} modules, {len(roms)} ROMs), {size // 1024} KB -> {out}')
+    if not roms:
+        print('warning: no ROMs copied (roms/ is empty or missing)')
+
+
+if __name__ == '__main__':
+    main()
