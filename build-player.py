@@ -60,16 +60,28 @@ def main():
     linked = LINK_RE.findall(html)
     inline = [os.path.normpath(s).replace('\\', '/') for s in IMPORT_RE.findall(html)]
     js = follow_js(inline + [p for p in linked if p.endswith('.js') and p.startswith(('ui/', 'core/'))])
+    # Files the code fetches by path rather than imports: an AudioWorklet
+    # module, a JSON table, an HTML fragment. Paths without ./ are the page's
+    # (the folder of player.html); new URL('..', import.meta.url) is the module's.
+    extra = set()
+    for rel in list(js):
+        src = open(os.path.join(ROOT, rel), encoding='utf-8').read()
+        for spec in re.findall(r"""new URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""", src):
+            extra.add(os.path.normpath(os.path.join(os.path.dirname(rel), spec)).replace('\\', '/'))
+        for spec in re.findall(r"""['"]((?:core|ui|data|html)/[\w./-]+\.(?:js|json|html))['"]""", src):
+            extra.add(spec)
+    extra = {f for f in extra if os.path.isfile(os.path.join(ROOT, f))}
+    js |= follow_js([f for f in extra if f.endswith('.js')])
     css = follow_css([p for p in linked if p.endswith('.css')])
-    files = {'player.html'} | js | css | {p for p in linked if p.startswith('lib/')}
+    files = {'player.html'} | js | css | extra | {p for p in linked if p.startswith('lib/')}
     boot = os.path.join(ROOT, 'data', 'boot')
     files |= {'data/boot/' + f for f in os.listdir(boot)}
 
-    # The ROMs the copied code names, copied under the name the code uses: a
-    # checkout on Windows may hold 48.ROM where the code asks for 48.rom, and
-    # the server's file names are case-sensitive
+    # The ROMs (and the SAM's SAMDOS .sbt) the copied code names, copied under
+    # the name the code uses: a checkout on Windows may hold 48.ROM where the
+    # code asks for 48.rom, and the server's file names are case-sensitive
     code = ''.join(open(os.path.join(ROOT, f), encoding='utf-8').read() for f in js)
-    named = set(re.findall(r"""['"]([\w.+-]+\.rom)['"]""", code, re.I))
+    named = set(re.findall(r"""['"]([\w.+-]+\.(?:rom|sbt))['"]""", code, re.I))
     roms_dir = os.path.join(ROOT, 'roms')
     on_disk = {f.lower(): f for f in os.listdir(roms_dir)} if os.path.isdir(roms_dir) else {}
     roms = {n: on_disk[n.lower()] for n in named if n.lower() in on_disk}
