@@ -5,7 +5,8 @@
 
 What goes in:
   player.html, and every module it imports (followed through the import
-  graph, static and dynamic), the stylesheets it links and their @imports,
+  graph, static and dynamic), the files the code fetches by path, the
+  licences, the stylesheets it links and their @imports,
   lib/pako.min.js, data/boot/*, and the ROMs from roms/ that the copied code
   names. roms/ is not in the repository: the ROMs are whatever this checkout
   holds, and whoever serves the folder decides whether they may.
@@ -74,6 +75,12 @@ def main():
     js |= follow_js([f for f in extra if f.endswith('.js')])
     css = follow_css([p for p in linked if p.endswith('.css')])
     files = {'player.html'} | js | css | extra | {p for p in linked if p.startswith('lib/')}
+    # The licences: the repository's, and those beside the code copied
+    files |= {f for f in ('LICENSE', 'README.md') if os.path.isfile(os.path.join(ROOT, f))}
+    for d in {os.path.dirname(f) for f in js}:
+        for f in os.listdir(os.path.join(ROOT, d)):
+            if f.upper().startswith('LICENSE'):
+                files.add(f'{d}/{f}')
     boot = os.path.join(ROOT, 'data', 'boot')
     files |= {'data/boot/' + f for f in os.listdir(boot)}
 
