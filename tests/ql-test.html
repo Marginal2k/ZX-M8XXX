@@ -24,7 +24,7 @@
         // run the ROM need roms/ql-js.rom (not in the repository); without it
         // they are reported as skipped, not failed.
         import { QL, FB_W } from '../core/ql/ql.js';
-        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv, qdosFile, winOfFiles, mediumNeeds } from '../core/ql/ql-media.js';
+        import { mdvDirectory, diskDirectory, launchCommand, isQlayMdv, qdosFile, winOfFiles, mediumNeeds, mediumContents } from '../core/ql/ql-media.js';
         import * as disk from '../core/ql/disk.js';
         import { isQlRelease } from '../ui/ql-player.js';
         import { isSamRelease } from '../ui/sam-player.js';
@@ -117,6 +117,22 @@
             assert(g && g.type === 1 && g.length === 5 && g.dataspace === 8192, 'game is on it, a program of 5 bytes, 8K dataspace', JSON.stringify(dir && dir.files));
             assert(dir && dir.files.some(x => x.name === 'dir_level_dat' && x.length === 3000), 'dir/level_dat is dir_level_dat');
             assert(launchCommand('win1_', dir.files) === 'EXEC_W win1_game', 'and EXEC_W win1_game starts it');
+
+            // the player reads BASIC loaders for what they ask of the machine
+            const text = (t) => new Uint8Array([...t].map(c => c.charCodeAt(0)));
+            const wolf = mediumContents('win', winOfFiles([
+                { name: 'boot', data: text('150 t=PEEK_L(163868):IF t<999424 THEN PRINT "Not enough memory":STOP\n155 a=RESPR(t-262144)\n160 LBYTES win1_wolf_bin,a:CALL a,0\n') },
+                { name: 'wolf_bin', data: new Uint8Array(200000) }]));
+            const wn = mediumNeeds(wolf.files, wolf.read);
+            assert(wn.big && wn.ramtop === 999424, 'a loader checking RAMTOP for 896K asks for it (Wolfenstein)', JSON.stringify(wn));
+            const lem = mediumContents('win', winOfFiles([
+                { name: 'game_bas', data: text('10 a=RESPR(24576):LBYTES win1_ptr_gen,a:CALL a\n20 b=RESPR(size):LBYTES win1_game_bin,b:CALL b\n') },
+                { name: 'ptr_gen', data: new Uint8Array(21538) }, { name: 'game_bin', data: new Uint8Array(331000) }]));
+            const ln = mediumNeeds(lem.files, lem.read);
+            assert(!ln.big && ln.pe && ln.need === 24576 + 21538 + 331000, 'RESPR and LBYTES add up: 377K fits 640K; ptr_gen: PE', JSON.stringify(ln));
+            const pop = mediumContents('win', winOfFiles([{ name: 'boot', data: text('100 EXEC_W win1_pop\n') },
+                { name: 'pop', data: new Uint8Array([...']!QDOS File Header'].map(c => c.charCodeAt(0)).concat([0, 15, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0], new Array(300000).fill(0))) }]));
+            assert(mediumNeeds(pop.files, pop.read).big, 'EXEC of a program with 320K dataspace needs 896K');
         }
 
         // ---------------------------------------------------------------

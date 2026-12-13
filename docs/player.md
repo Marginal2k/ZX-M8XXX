@@ -270,8 +270,11 @@ QL floppy, as it may be anything.
 - The machine runs fast while a microdrive is read or written (not while a
   program only leaves its motor on, as STARQLIDER does).
 - JS ROM; the rest fits the medium's programs (`mediumNeeds`): 640K and
-  QSound, or 896K without QSound for a program too big for 640K (its code and
-  dataspace; QSound's card sits at $C0000, where those 256K would be); the
+  QSound, or 896K without QSound for a program too big for 640K (QSound's
+  card sits at $C0000, where those 256K would be). Too big: a program's code
+  and dataspace, or what a BASIC loader (`boot`, `*_bas`) `RESPR`s and
+  `LBYTES` into it, past 500K, or a loader that checks RAMTOP
+  (`PEEK_L(163868)`) for more than 640K (Wolfenstein 3D does). The
   Pointer Environment's mouse when the medium brings `ptr_gen`, else QIMSI's
   (a click on the screen captures the pointer, Esc lets it go).
 - A release on several floppies that also has a zip of its files (a hard

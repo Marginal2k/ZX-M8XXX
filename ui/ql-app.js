@@ -9,7 +9,7 @@
 // cartridge is read at the tape's speed, and a program takes a minute or two.
 
 import { QL, FB_W, FB_H } from '../core/ql/ql.js';
-import { mdvDirectory, diskDirectory, launchCommand, winOfFiles, hasQdosHeader, mediumNeeds } from '../core/ql/ql-media.js';
+import { mdvDirectory, diskDirectory, launchCommand, winOfFiles, hasQdosHeader, mediumNeeds, mediumContents } from '../core/ql/ql-media.js';
 import { orderDisks, diskLabel } from '../core/disk-set.js';
 import { ZipLoader } from '../core/loaders/zip.js';
 
@@ -321,9 +321,9 @@ export async function createQlApp(o) {
             const kind = kindOf(name);
             // the player fits the machine to the programs: RAM, QSound, mouse
             if (o.fitMedium && drive === 0 && andBoot) {
-                const dir = kind === 'mdv' ? mdvDirectory(data) : diskDirectory(kind, data);
+                const dir = mediumContents(kind, data);
                 if (dir) {
-                    const n = mediumNeeds(dir.files);
+                    const n = mediumNeeds(dir.files, dir.read);
                     const want = { ram: n.big ? 896 : 640, qsound: !n.big, mouse: n.pe ? 'pe' : 'qimsi' };
                     if (Object.keys(want).some(k => cfg[k] !== want[k])) { Object.assign(cfg, want); await applyConfig(); }
                 }

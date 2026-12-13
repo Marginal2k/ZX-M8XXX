@@ -2775,3 +2775,36 @@ export function addFile(state, name, data, info) {
     }
     return true;
 }
+
+// ZX-M8XXX addition: a file's bytes (without its 64-byte header) off the
+// mounted image, by its name, or null; for a page that reads a medium's
+// BASIC loader before it starts it.
+/**
+ * @param {State} state
+ * @param {string} name
+ * @returns {Uint8Array | null}
+ */
+export function readFile(state, name) {
+    if (!state.inserted) {
+        return null;
+    }
+    const file = findFile(state, name.toUpperCase(), false);
+    if (file === null) {
+        return null;
+    }
+    const length = fileLength(state, file);
+    const out = new Uint8Array(length);
+    const cursor = {cluster: file.file, index: 0};
+    for (let done = 0; done < length;) {
+        const position = fileHeaderSize + done;
+        const base = fileSectorOffset(state, file, Math.floor(position / sectorSize), cursor);
+        if (base < 0) {
+            return null;
+        }
+        const offset = position % sectorSize;
+        const take = Math.min(length - done, sectorSize - offset);
+        out.set(state.image.subarray(base + offset, base + offset + take), done);
+        done += take;
+    }
+    return out;
+}
