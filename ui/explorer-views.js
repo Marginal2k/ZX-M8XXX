@@ -19,6 +19,7 @@ import {
 } from '../core/addr-format.js';
 import { isFlowBreak } from './mnemonic-format.js';
 import { BASIC_TOKENS, decodeBasicProgram } from '../core/basic-tokens.js';
+import { decodeSamBasicProgram, SAM_KEYWORDS } from '../core/sam/sam-basic.js';
 import { SLOT1_START, SCREEN_SIZE, SCREEN_BITMAP_SIZE, SCREEN_ATTR_SIZE } from '../core/constants.js';
 import { MGTLoader, MDRLoader, OPDLoader, DidaktikLoader } from '../core/loaders.js';
 import { searchEncoded, searchNibblePacked, decodeAt } from '../core/encoded-search.js';
@@ -1615,6 +1616,32 @@ export function initExplorerViews(xp) {
             return;
         }
 
+        const proDosEntry = e.target.closest('.explorer-file-entry[data-index]');
+        if (proDosEntry && xp.explorerParsed && xp.explorerParsed.type === 'prodos') {
+            const idx = parseInt(proDosEntry.dataset.index);
+            const file = xp.explorerParsed.files[idx];
+            if (!file) return;
+            // a program: its code at 0100; text files and the rest: their bytes
+            if (file.ext === 'COM') {
+                document.querySelector('.explorer-subtab[data-subtab="disasm"]').click();
+                xp.explorerDisasmSource.value = idx.toString();
+                xp.explorerDisasmAddr.value = fmtAddr(0x100);
+                xp.explorerDisasmLen.value = Math.min(file.length, 4096);
+                explorerRenderDisasm();
+            } else if (/^(DIR|TXT|DOC|HLP|ME|1ST|ASM|MAC|Z80|SUB|PAS|C|H|FOR|LST|PRN)$/.test(file.ext)) {
+                document.querySelector('.explorer-subtab[data-subtab="text"]').click();
+                xp.explorerTextSource.value = idx.toString();
+                explorerRenderText();
+            } else {
+                document.querySelector('.explorer-subtab[data-subtab="hexdump"]').click();
+                xp.explorerHexSource.value = idx.toString();
+                xp.explorerHexLen.value = Math.min(file.length, 65536);
+                xp.explorerHexAddr.value = '0000';
+                explorerRenderHexDump();
+            }
+            return;
+        }
+
         const didaktikEntry = e.target.closest('.explorer-file-entry[data-index]');
         if (didaktikEntry && xp.explorerParsed && xp.explorerParsed.type === 'didaktik') {
             const idx = parseInt(didaktikEntry.dataset.index);
@@ -1827,6 +1854,13 @@ export function initExplorerViews(xp) {
                 }
                 hexOpts.push(`<option value="${i}">${displayName} (${file.length} bytes)</option>`);
             }
+        } else if (xp.explorerParsed.type === 'prodos') {
+            // CP/M: a .COM runs at 0100
+            xp.explorerParsed.files.forEach((file, i) => {
+                const displayName = escapeHtml(`${file.user ? file.user + ':' : ''}${file.name} [${file.typeName}]`);
+                disasmOpts.push(`<option value="${i}">${displayName}${file.startAddr ? ' @ ' + fmtAddr(file.startAddr) : ''} (${file.length} bytes)</option>`);
+                hexOpts.push(`<option value="${i}">${displayName} (${file.length} bytes)</option>`);
+            });
         } else if (xp.explorerParsed.type === 'didaktik') {
             // MDOS type chars: P=BASIC, B=Code, N/C=arrays, S=snap, Q=seq
             const files = xp.explorerParsed.files;
@@ -1968,6 +2002,9 @@ export function initExplorerViews(xp) {
                     xp.explorerDisasmAddr.value = fmtAddr(file.startAddress);
                 }
             }
+        } else if (xp.explorerParsed.type === 'prodos') {
+            const file = xp.explorerParsed.files[parseInt(source)];
+            if (file) xp.explorerDisasmAddr.value = fmtAddr(file.startAddr || 0);
         } else if (xp.explorerParsed.type === 'opd' || xp.explorerParsed.type === 'didaktik') {
             if (source.startsWith('basic:')) {
                 xp.explorerDisasmAddr.value = '5CCB';
@@ -2136,6 +2173,13 @@ export function initExplorerViews(xp) {
                     baseAddr = file.startAddr || 0;
                     xp.explorerDisasmAddr.value = fmtAddr(baseAddr);
                 }
+            }
+        } else if (source && xp.explorerParsed.type === 'prodos') {
+            const file = xp.explorerParsed.files[parseInt(source)];
+            if (file) {
+                data = file.data;
+                baseAddr = file.startAddr || 0;
+                xp.explorerDisasmAddr.value = fmtAddr(baseAddr);
             }
         } else if (source && xp.explorerParsed.type === 'didaktik') {
             const fileIdx = parseInt(source.startsWith('basic:') ? source.slice(6) : source);
@@ -2593,6 +2637,9 @@ export function initExplorerViews(xp) {
                 if (xp.explorerParsed.type === 'mdr' && data && data.length > 9 && !file.isPrint) data = data.slice(9);
                 baseAddr = 0;
             }
+        } else if (source && xp.explorerParsed.type === 'prodos') {
+            const file = xp.explorerParsed.files[parseInt(source)];
+            if (file) { data = file.data; baseAddr = 0; }
         } else if (source && (xp.explorerParsed.type === 'opd' || xp.explorerParsed.type === 'didaktik')) {
             const fileIdx = parseInt(source);
             const file = xp.explorerParsed.files[fileIdx];
@@ -2834,6 +2881,12 @@ export function initExplorerViews(xp) {
                 if (xp.explorerParsed.type === 'mdr' && result && result.length > 9 && !file.isPrint) result = result.slice(9);
                 return result;
             }
+        } else if (source && xp.explorerParsed.type === 'prodos') {
+            const file = xp.explorerParsed.files[parseInt(source)];
+            if (file) {
+                const eof = file.data.indexOf(0x1A);          // CP/M fills a text's last record with ^Z
+                return eof >= 0 ? file.data.subarray(0, eof) : file.data;
+            }
         } else if (source && (xp.explorerParsed.type === 'opd' || xp.explorerParsed.type === 'didaktik')) {
             const fileIdx = parseInt(source);
             const file = xp.explorerParsed.files[fileIdx];
@@ -2941,6 +2994,10 @@ export function initExplorerViews(xp) {
         });
     }
 
+    // the decoder of the program on show: SAM BASIC for a SAMDOS file
+    let basicDecoder = decodeBasicProgram;
+    const ZX_KEYWORDS = Object.values(BASIC_TOKENS).map(t => t[0]);
+
     // BASIC copy button handler
     const btnExplorerBasicCopy = document.getElementById('btnExplorerBasicCopy');
     const chkExplorerBasicAsListed = document.getElementById('chkExplorerBasicAsListed');
@@ -2950,7 +3007,7 @@ export function initExplorerViews(xp) {
                 return; // Nothing decoded yet
             }
             const asListed = chkExplorerBasicAsListed && chkExplorerBasicAsListed.checked;
-            const lines = decodeBasicProgram(xp.explorerBasicRawData, { deobfuscate: !asListed });
+            const lines = basicDecoder(xp.explorerBasicRawData, { deobfuscate: !asListed });
             if (lines.length === 0) return;
             // Format: strip {{}} markers from deobfuscated text
             const text = lines.map(l => l.number + ' ' + l.text.replace(/\{\{|\}\}/g, '')).join('\n');
@@ -2978,7 +3035,7 @@ export function initExplorerViews(xp) {
     function renderBasicCodeMode(lines) {
         let html = '';
         for (const line of lines) {
-            let highlighted = highlightBasicLine(line.text);
+            let highlighted = highlightBasicLine(line.text, basicDecoder === decodeSamBasicProgram ? SAM_KEYWORDS : ZX_KEYWORDS);
 
             html += `<div class="explorer-basic-line">`;
             html += `<span class="explorer-basic-linenum">${line.number}</span>`;
@@ -3058,6 +3115,7 @@ export function initExplorerViews(xp) {
 
         let data = null;
         let explorerBasicInfoHeader = '';
+        basicDecoder = decodeBasicProgram;
 
         if (xp.explorerParsed.type === 'tap') {
             const blockIdx = parseInt(source);
@@ -3065,6 +3123,7 @@ export function initExplorerViews(xp) {
             if (headerBlock && headerBlock.blockType === 'header' && headerBlock.headerType === 0 && blockIdx + 1 < xp.explorerBlocks.length) {
                 const dataBlock = xp.explorerBlocks[blockIdx + 1];
                 data = dataBlock.data.slice(1, -1);
+                if (headerBlock.sam) basicDecoder = decodeSamBasicProgram;
                 // Trim to program body length (varsOffset) to exclude variables area
                 if (data && headerBlock.varsOffset > 0 && headerBlock.varsOffset < data.length) {
                     data = data.slice(0, headerBlock.varsOffset);
@@ -3077,6 +3136,7 @@ export function initExplorerViews(xp) {
                 const dataBlock = xp.explorerBlocks[blockIdx + 1];
                 if (dataBlock && (dataBlock.id === 0x10 || dataBlock.id === 0x11) && dataBlock.data) {
                     data = dataBlock.data.slice(1, -1);
+                    if (headerBlock.sam) basicDecoder = decodeSamBasicProgram;
                     // Trim to program body length (varsOffset) to exclude variables area
                     if (data && headerBlock.varsOffset > 0 && headerBlock.varsOffset < data.length) {
                         data = data.slice(0, headerBlock.varsOffset);
@@ -3089,6 +3149,7 @@ export function initExplorerViews(xp) {
             if (file) {
                 if (xp.explorerParsed.type === 'mgt') {
                     data = MGTLoader.extractFile(xp.explorerData, file);
+                    if (file.mgtType === 16) basicDecoder = decodeSamBasicProgram;     // SAMDOS: SAM BASIC
                     // Trim to program body length (excludes variables area)
                     if (data && (file.mgtType === 1 || file.mgtType === 16) && file.bodyLength > 0 && file.bodyLength < data.length) {
                         data = data.slice(0, file.bodyLength);
@@ -3164,7 +3225,7 @@ export function initExplorerViews(xp) {
 
         try {
             xp.explorerBasicRawData = data instanceof Uint8Array ? data : new Uint8Array(data);
-            const lines = decodeBasicProgram(data);
+            const lines = basicDecoder(data);
 
             if (lines.length === 0) {
                 const hexBytes = Array.from(data.slice(0, 16)).map(b => fmtByte(b)).join(' ');
@@ -3184,12 +3245,12 @@ export function initExplorerViews(xp) {
         }
     }
 
-    function highlightBasicLine(text) {
+    function highlightBasicLine(text, words = Object.values(BASIC_TOKENS).map(t => t[0])) {
         let html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
         html = html.replace(/"([^"]*)"/g, '<span class="explorer-basic-string">"$1"</span>');
 
-        const keywords = Object.values(BASIC_TOKENS).map(t => t[0]).sort((a, b) => b.length - a.length);
+        const keywords = [...words].sort((a, b) => b.length - a.length);
         for (const kw of keywords) {
             const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const regex = new RegExp('\\b(' + escaped + ')\\b', 'g');

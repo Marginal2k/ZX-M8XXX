@@ -18,6 +18,10 @@
  *   env     stepped on every half period of tone 1/4, or by an address write
  *           when external
  *
+ * The envelope, as SAASound has it: on, channel 2 / 5 gives amplitude x
+ * envelope where its tone / noise mix is low (tone and noise off: always),
+ * nothing where it is high.
+ *
  * One place the sources disagree, and the data sheet decides it: the envelope
  * generators act on channels 2 and 5 ALONE, as the sheet and SAASound have it,
  * where MAME applies each to all three channels of its group.
@@ -181,11 +185,21 @@ export class SAA1099 {
                 let div = 0;                       // 0 off, 1 full, 2 half
                 if (this.noiseOn[ch]) div = this.toneOn[ch] ? (noise ? tone << 1 : tone) : noise;
                 else if (this.toneOn[ch]) div = tone;
-                if (!div) continue;
+                // With its envelope on, channel 2 / 5 gives amplitude x envelope
+                // where the tone / noise mix is LOW, nothing where it is high,
+                // half between (SAASound's SAAAmp: env * (2 - mix)): tone and
+                // noise off, it is the amplitude x envelope at once, which is
+                // how the SAM plays samples on it (as the SAM MOD player does)
                 const e = ch === 2 ? this.env[0] : ch === 5 ? this.env[1] : null;
-                const el = e ? e.l : 16, er = e ? e.r : 16;
-                l += this.amp[ch * 2] * el / 16 / div;
-                r += this.amp[ch * 2 + 1] * er / 16 / div;
+                if (e && e.on) {
+                    const mix = div === 1 ? 2 : div === 2 ? 1 : 0;
+                    l += this.amp[ch * 2] * e.l / 16 * (2 - mix) / 2;
+                    r += this.amp[ch * 2 + 1] * e.r / 16 * (2 - mix) / 2;
+                    continue;
+                }
+                if (!div) continue;
+                l += this.amp[ch * 2] / div;
+                r += this.amp[ch * 2 + 1] / div;
             }
             sumL += l * dt; sumR += r * dt; n += dt;
         }

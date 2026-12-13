@@ -25,7 +25,7 @@ and leaves none of its own.
 | `name`     | The file's name, when the URL does not end in it (the format is told partly by extension). |
 | `launch`   | The file in the archive to run (zxart's `launchFilePath`): the whole path, or just the name, in any case. |
 | `hw`       | zxart hardware codes, separated by commas (see below). |
-| `machine`  | A machine to use instead: `48k` `128k` `+2` `+2a` `+3` `pentagon` `pentagon1024` `scorpion` `scorpiontb` `scorpiongmx` `tc2048` `tc2068` `tk90x` `tk95` `dgama` `hc2000`. |
+| `machine`  | A machine to use instead: `48k` `128k` `+2` `+2a` `+3` `pentagon` `pentagon1024` `scorpion` `scorpiontb` `scorpiongmx` `tc2048` `tc2068` `tk90x` `tk95` `dgama` `hc2000`, or `samcoupe` or `ql` (see below). |
 | `arrows`   | `1`/`0`: the cursor keys work the joystick, and Right Ctrl fires. The default is on when `hw` names a joystick. |
 | `flash`    | `0`: tapes load in real time. The default is instant loading where the ROM traps allow it. |
 | `sound`    | `0`: start muted. |
@@ -195,6 +195,70 @@ for the redraw.
 
 To try the mouse, `headless/player/mouse.tap` (not in the repository) is a
 BASIC loop that prints X, Y and the buttons and plots where the mouse is.
+
+## SAM Coupé
+
+A release whose hardware list has `samcoupe`, or `machine=samcoupe`, or a
+`.sad` file, is played by the SAM Coupé's own core (`core/sam/`, run by
+`ui/sam-player.js`) instead of a Spectrum. The page that embeds the player
+sees no difference: the same options, the same bar (sound, start again,
+full screen), the same methods and messages. An `.mgt` with no codes stays a
++D disk, as it may well be one.
+
+- The disk (MGT, SAD, DSK, also in a zip; `launch` picks the file in it)
+  goes into drive 1, and boots as a user boots it: a key past the start
+  screen, then `BOOT`.
+- A tape (TAP, TZX, WAV, also in a zip) is `LOAD ""`ed: the ROM loader's
+  blocks load at once (SimCoupe's tape traps), anything else in real time
+  at 6 MHz; the tape starts and stops as the ROM's loader wants it.
+- A disk with no DOS on it boots SAMDOS 2.2 (`roms/samdos2.sbt`, SimCoupe's)
+  while the ROM loads track 4, then the disk is back.
+- Needs `roms/samcoupe.rom` (ROM 3.0) next to the Spectrum ROMs.
+- `sammouse`: the SAM mouse is always there; a click on the screen captures
+  the pointer, Esc lets it go.
+- Phones and tablets: the on-screen joystick plays SAM joystick 1 (keys
+  6-0, as SimCoupe wires it), joystick 2 (keys 1-5) or a Kempston on port
+  31, active low as SimCoupe has it (`kempston` in the hardware list picks it); the ⌨ button opens a SAM
+  keyboard (ui/sam-vkbd.js: F0-F9, ESC, TAB, CAPS, EDIT, INV, CNTRL, the
+  cursor keys; SHIFT, SYMBOL and CNTRL stick for the next key).
+
+The returned object has `sam` (the machine) in place of `spectrum`, and
+`runFrames(n)` for scripts.
+
+## Sinclair QL
+
+A release whose hardware list has `sinclairql` (zxart.ee's code), or
+`machine=ql`, or a `.mdv` / `.win` file (or one in a `.zip` named so), is played by the QL's own core
+(`core/ql/`, QLRun's, run by `ui/ql-player.js`). Same options, bar and
+methods as the Spectrum player. An `.img` with no codes is not taken for a
+QL floppy, as it may be anything.
+
+- A cartridge (QLAY `.mdv`) goes into MDV1_, a floppy (QL5A/QL5B `.img`)
+  into FLP1_, a hard disk (QLWA `.win`) into WIN1_; also in a zip (`launch`
+  picks the file in it, or the file on the medium to start).
+- A zip of loose QL files (with their `]!QDOS File Header`, as sQLux and
+  QPC keep them, or without) becomes a hard disk in WIN1_.
+- F1 is pressed at the start screen. A cartridge with `boot` on it starts by
+  itself; else what starts it is typed: `LRUN flp1_boot`, `LRUN mdv1_x_bas`
+  (the one BASIC program), `EXEC_W mdv1_x` (the one program; BASIC waits, so the keys are the
+  program's), as
+  `core/ql/ql-media.js` reads the medium's directory.
+- The machine runs fast while a microdrive is read or written (not while a
+  program only leaves its motor on, as STARQLIDER does).
+- JS ROM; the rest fits the medium's programs (`mediumNeeds`): 640K and
+  QSound, or 896K without QSound for a program too big for 640K (its code and
+  dataspace; QSound's card sits at $C0000, where those 256K would be); the
+  Pointer Environment's mouse when the medium brings `ptr_gen`, else QIMSI's
+  (a click on the screen captures the pointer, Esc lets it go).
+- A release on several floppies that also has a zip of its files (a hard
+  disk version) plays from the hard disk: nothing to swap.
+- Needs `roms/ql-js.rom`; `roms/ql-qsound.rom` for QSound (QLRun's
+  `Qsound_V1.94.rom`). `ql.html` also takes `ql-jsu.rom`, `ql-minerva.rom`
+  and `ql-tk2.rom` (Toolkit II).
+- Phones and tablets: the on-screen joystick is the QL's own (the cursor
+  keys and Space).
+
+The returned object has `ql` (the machine, `core/ql/ql.js`) and `app`.
 
 ## Phones and tablets
 

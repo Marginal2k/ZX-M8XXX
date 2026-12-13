@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>SAM Coupé Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .note { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+    </style>
+</head>
+<body>
+    <h2>SAM Coupé Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+
+    <script type="module">
+        // The SAM Coupé page's core (core/sam/): paging, the palette, the
+        // interrupts, the VL1772 port and its disks, the DOS stand-in, and the
+        // debugger on the shared trigger engine. The parts that run the ROM
+        // need roms/samcoupe.rom (not in the repository); without it they are
+        // reported as skipped, not failed.
+        import { SamCoupe, PALETTE, T_LINE, T_FRAME, TOP, KEYS } from '../core/sam/sam.js';
+        import { SamDisk, loadSamDisk, hasDos, makeFileDisk, MGT_SIZE, isProDosDisk, isProDosSystem, cpmHasFile } from '../core/sam/sam-disk.js';
+        import { VL1772, crcBlock, RECORD_NOT_FOUND, CRC_ERROR, DRQ, BUSY } from '../core/sam/vl1772.js';
+        import { isSamRelease } from '../ui/sam-player.js';
+        import { SamSymbols, parseLabels, loadSamSymbols } from '../core/sam/sam-symbols.js';
+        import { renderScreen, screenByteAt, screenBase } from '../core/sam/sam-screen.js';
+        import { samImage } from '../ui/sam-export.js';
+        import { findRomHooks, parseSamTapeHeader } from '../core/sam/sam-tape.js';
+        import { GifEncoder, createZip } from '../core/gif-zip.js';
+        import { FB_W, BORDER_X, BORDER_Y, SCREEN_T } from '../core/sam/sam.js';
+        import { decodeSamBasicProgram } from '../core/sam/sam-basic.js';
+        import { proDosImage, listProDosFiles, proDosUsage } from '../core/sam/prodos-fs.js';
+
+        const TEST_VERSION = '1.0.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div');
+            d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}`;
+        }
+
+        // ---------------------------------------------------------------
+        section('Palette');
+        {
+            assert(PALETTE[0] === 0xFF000000, 'colour 0 is black');
+            assert(PALETTE[127] === 0xFFFFFFFF, 'colour 127 is white');
+            // G1 R1 B1 BRIGHT G0 R0 B0: bright alone is a dark grey (1/7 of each gun)
+            const g = Math.round(255 / 7);
+            assert(PALETTE[8] === (0xFF000000 | (g << 16) | (g << 8) | g) >>> 0, 'BRIGHT alone is 1/7 grey');
+            assert((PALETTE[0x22] & 0xFF) === Math.round(6 * 255 / 7), 'R1+R0 is 6/7 red');
+            assert((PALETTE[0x2A] & 0xFF) === 255 && (PALETTE[0x2A] >> 8 & 0xFF) === Math.round(255 / 7),
+                   'R1+R0+BRIGHT is full red (and BRIGHT lifts the others to 1/7)');
+        }
+
+        // ---------------------------------------------------------------
+        section('Paging');
+        {
+            const m = new SamCoupe();
+            for (let p = 0; p < 32; p++) m.ram[p << 14] = p;
+            m.rom[0] = 0xA0; m.rom[0x4000] = 0xA1;
+            m.portOut(0x00FA, 0x00); m.portOut(0x00FB, 0x00);
+            assert(m.read(0x0000) === 0xA0, 'LMPR 0: ROM0 in section A');
+            assert(m.read(0x4000) === 1, 'section B: the page after LMPR\'s');
+            m.portOut(0x00FA, 0x20 | 5);
+            assert(m.read(0x0000) === 5 && m.read(0x4000) === 6, 'LMPR b5: RAM page 5 in A, 6 in B');
+            m.portOut(0x00FA, 0x20 | 31);
+            assert(m.read(0x4000) === 0, 'page 31 + 1 wraps to 0');
+            m.portOut(0x00FB, 7);
+            assert(m.read(0x8000) === 7 && m.read(0xC000) === 8, 'HMPR 7: pages 7, 8 in C, D');
+            m.portOut(0x00FA, 0x40 | 0x20 | 5);
+            assert(m.read(0xC000) === 0xA1, 'LMPR b6: ROM1 in section D');
+            m.portOut(0x00FA, 0x80 | 0x20 | 5);
+            m.write(0x0000, 0x55);
+            assert(m.read(0x0000) === 5, 'LMPR b7: section A write-protected');
+            m.write(0x4000, 0x66);
+            assert(m.read(0x4000) === 0x66, 'section B is not');
+            // external memory
+            m.portOut(0x0080, 3); m.portOut(0x0081, 70); m.portOut(0x00FB, 0x80);
+            m.write(0x8000, 0x77);
+            assert(m.ext[3 << 14] === 0x77, 'HMPR b7: section C writes external page LEPR');
+            assert(m.read(0xC000) === 0xFF, 'past the first megabyte reads #FF');
+            assert(m.getCurrentPageForAddr(0x8000) === 'X3' && m.getCurrentPageForAddr(0xC000) === null,
+                   'the debugger names them X3 and none');
+            m.portOut(0x00FB, 0x00);
+            assert(m.read(0x8000) === 0, 'HMPR b7 off: internal again');
+        }
+
+        // ---------------------------------------------------------------
+        section('Ports and interrupts');
+        {
+            const m = new SamCoupe();
+            assert(m.portIn(0x00FC) & 0x80, 'VMPR reads MIDI in (bit 7) high');
+            m.key('A', true);
+            assert((m.portIn(0xFDFE) & 1) === 0, 'A on row 1 (A9 low), bit 0');
+            m.key('A', false);
+            m.key('F5', true);
+            assert((m.portIn(0xFDF9) & 0x40) === 0, 'F5 on row 1, bit 6, read on port 249');
+            m.key('F5', false);
+            m.key('UP', true);
+            assert((m.portIn(0xFFFE) & 0x02) === 0, 'UP on the cursor row (A8-A15 high), bit 1');
+            m.key('UP', false);
+            m.cpu.tStates = 10;
+            assert((m.portIn(0x00F9) & 0x08) === 0, 'frame interrupt active at T 10');
+            m.cpu.tStates = 200;
+            assert((m.portIn(0x00F9) & 0x08) !== 0, 'and gone by T 200 (128 T-states)');
+            m.portOut(0x00F9, 100);
+            m.cpu.tStates = (TOP + 100) * T_LINE + 5;
+            assert((m.portIn(0x00F9) & 0x01) === 0, 'line interrupt 100 at (68 + 100) * 384');
+            m.portOut(0x00F9, 0xFF);
+            assert((m.portIn(0x00F9) & 0x01) !== 0, 'line 255: none');
+            m.cpu.tStates = (TOP + 50) * T_LINE + 10;
+            assert(m.portIn(0x01F8) === 50, 'HPEN gives the screen line');
+            m.kempston = 0x10;
+            assert(m.portIn(0x001F) === 0xEF, 'Kempston on port 31, active low as SimCoupe has it: fire clears bit 4');
+            m.kempston = 0;
+            assert(m.portIn(0x001F) === 0xFF, 'and nothing pressed reads FF');
+        }
+
+        // ---------------------------------------------------------------
+        section('Disks: images');
+        {
+            const mgt = new Uint8Array(MGT_SIZE);
+            const off = (c, h, s) => ((c * 2 + h) * 10 + s - 1) * 512;
+            mgt[off(3, 1, 7)] = 0x37; mgt[off(79, 0, 10) + 511] = 0x99;
+            const d = loadSamDisk(mgt);
+            assert(d.getSector(3, 1, 6).id.sector === 7, 'MGT: track 3 side 1, 7th sector is number 7');
+            assert(d.readData(3, 1, 6).data[0] === 0x37, 'its data');
+            assert(d.isPlain() && d.toFile().ext === 'mgt', 'a plain disk saves as an MGT');
+            assert(d.toFile().data[off(79, 0, 10) + 511] === 0x99, 'byte for byte');
+            const id = d.getSector(0, 0, 0).id;
+            const crc = crcBlock([0xA1, 0xA1, 0xA1, 0xFE, 0, 0, 1, 2]);
+            assert(id.crc1 === crc >> 8 && id.crc2 === (crc & 0xFF), 'ID field CRC is CCITT over A1 A1 A1 FE C H R N');
+            // SAD: side by side, track by track
+            const sad = new Uint8Array(22 + MGT_SIZE);
+            sad.set([..."Aley's disk backup"].map(c => c.charCodeAt(0)));
+            sad.set([2, 80, 10, 8], 18);
+            sad[22 + ((1 * 80 + 3) * 10 + 6) * 512] = 0x42;
+            assert(loadSamDisk(sad).readData(3, 1, 6).data[0] === 0x42, 'SAD: side 1 track 3 sector 7');
+            // a disk in its own format survives a save as EDSK
+            d.formatTrack(5, 0, [{ id: { cyl: 5, head: 0, sector: 0x41, size: 3 }, data: new Uint8Array(1024).fill(7) }]);
+            assert(!d.isPlain() && d.toFile().ext === 'dsk', 'a track of one 1K sector #41: saves as EDSK');
+            const back = loadSamDisk(d.toEdsk());
+            assert(back.getSector(5, 0, 0).id.sector === 0x41 && back.readData(5, 0, 0).data[1023] === 7,
+                   'and reads back the same');
+        }
+
+        // ---------------------------------------------------------------
+        section('VL1772');
+        {
+            const disk = new SamDisk();
+            for (let c = 0; c < 80; c++) for (let h = 0; h < 2; h++) for (let s = 1; s <= 10; s++) {
+                const data = new Uint8Array(512).fill(c ^ s);
+                disk.track(c, h).push({ id: { cyl: c, head: h, sector: s, size: 2 }, idCrcError: false, dataStatus: 0, data });
+            }
+            disk.track(2, 0)[3].dataStatus = CRC_ERROR;              // sector 4 of track 2: a bad CRC
+            const f = new VL1772();
+            f.insert(disk);
+            const cmd = (v, side = 0) => { f.write(0, v, side); return f.read(0); };
+            cmd(0x00);                                                // restore
+            assert(f.read(0) & 0x04, 'RESTORE: TRACK00');
+            f.write(3, 2); cmd(0x10);                                 // seek 2
+            assert(f.read(1) === 2 && f.cyl === 2, 'SEEK to 2');
+            f.write(2, 5);
+            let st = cmd(0x80);
+            assert(st & DRQ, 'READ SECTOR: DRQ');
+            let n = 0, last = 0;
+            while (f.read(0) & DRQ) { last = f.read(3); n++; }
+            assert(n === 512 && last === (2 ^ 5), '512 bytes of sector 5', `${n} bytes, last ${last}`);
+            assert(!(f.read(0) & BUSY), 'then not busy');
+            f.write(2, 4); cmd(0x80);
+            while (f.read(0) & DRQ) f.read(3);
+            assert(f.read(0) & CRC_ERROR, 'a sector with a data CRC error says so');
+            f.write(2, 11); st = cmd(0x80);
+            assert(st & RECORD_NOT_FOUND, 'sector 11: RECORD NOT FOUND');
+            cmd(0xC0);
+            const idf = []; while (f.read(0) & DRQ) idf.push(f.read(3));
+            assert(idf.length === 6 && idf[0] === 2 && idf[1] === 0, 'READ ADDRESS: 6 bytes, C H R N CRC');
+            assert(f.read(2) === 2, 'and the track number in the sector register');
+            // write a sector, read it back
+            f.write(2, 1); cmd(0xA0);
+            let w = 0; while (f.read(0) & DRQ) f.write(3, w++ & 0xFF);
+            assert(w === 512 && disk.readData(2, 0, 0).data[100] === 100, 'WRITE SECTOR lands on the disk');
+            // lost data: 16 looks at the status with no data taken
+            f.write(2, 1); cmd(0x80);
+            for (let i = 0; i < 16; i++) f.read(0);
+            assert(f.read(0) & 0x04, 'LOST DATA after 16 idle status reads');
+            // index pulse: one status read in 1024 while the motor runs (SimCoupe)
+            const g = new VL1772();
+            g.insert(disk); g.write(0, 0x00, 0);
+            let pulses = 0;
+            for (let i = 0; i < 4096; i++) if (g.read(0) & 0x02) pulses++;
+            assert(pulses === 4, 'INDEX in one status read of 1024', `${pulses} in 4096`);
+        }
+
+        // ---------------------------------------------------------------
+        section('A DOS for disks without one');
+        {
+            const code = new Uint8Array(10000);
+            ['B', 'O', 'O', 'T'].forEach((c, i) => { code[247 + i] = c.charCodeAt(0); });
+            const { disk, last } = makeFileDisk(code);
+            assert(hasDos(disk), 'the made disk boots: BOOT at byte 256 of track 4 sector 1');
+            assert(last.track === 5 && last.sector === 10, '10009 bytes: 20 sectors, the last at 5/10');
+            assert(!hasDos(loadSamDisk(new Uint8Array(MGT_SIZE))), 'an empty disk has no DOS');
+        }
+
+        // ---------------------------------------------------------------
+        section('The player: which releases go to the SAM');
+        {
+            assert(isSamRelease({ hardware: ['samcoupe'] }), 'hw samcoupe');
+            assert(isSamRelease({ hardware: ['SamCoupe', 'sammouse'] }), 'any case, with sammouse');
+            assert(isSamRelease({ machine: 'samcoupe' }), 'machine=samcoupe');
+            assert(isSamRelease({ url: '/file/1/game.sad' }) && isSamRelease({ fileName: 'x.SAD.gz' }), 'a .sad');
+            assert(!isSamRelease({ url: '/file/1/game.mgt' }), 'an .mgt alone stays a +D disk');
+            assert(!isSamRelease({ hardware: ['pentagon128', 'saa'], url: 'a.trd' }), 'a Spectrum release with an SAA stays a Spectrum');
+        }
+
+        // ---------------------------------------------------------------
+        section('Symbols');
+        {
+            const l = parseLabels(['; c', 'start: EQU 0x8000', 'loop equ #8010', '9000=table', '$A000 sprites',
+                                   'foo = 1234h', 'not a label'].join('\n'));
+            const got = Object.fromEntries(l.map(x => [x.name, x.addr]));
+            assert(got.start === 0x8000 && got.loop === 0x8010 && got.table === 0x9000 && got.sprites === 0xA000 && got.foo === 0x1234,
+                   'labels: sjasmplus EQU, # and 0x, SimCoupe map, "ADDR NAME", h suffix', JSON.stringify(got));
+            const sy = await loadSamSymbols('../data/sam/');
+            const m = new SamCoupe();                                // LMPR 0: ROM0 in A, RAM page 0 in... page 1 in B
+            assert(sy.nameAt(m, 0x0038) === 'INT' && sy.lookup('error').addr === 0x0008, 'ROM0: 0038 is INT, ERROR is 0008');
+            m.portOut(0x00FA, 0x20 | 31);                            // RAM 31 in A, page 0 in B: the system variables
+            assert(sy.nameAt(m, 0x5B70) === 'ANYIV', 'system variable 5B70 is ANYIV while page 0 is at 4000');
+            assert(sy.nameAt(m, 0x0038) === null, 'and 0038 has no ROM name with RAM there');
+            m.portOut(0x00FA, 0x40);
+            const r1 = Math.min(...[...sy.rom.keys()].filter(k => k >= 0xC000));
+            assert(sy.nameAt(m, r1) === sy.rom.get(r1) && sy.nameAt(m, r1), `ROM1 names (${r1.toString(16)}) with ROM1 paged at C000`);
+            assert(sy.portName(0xF9, false) === 'STATUS' && sy.portName(0xF9, true) === 'LINE', 'port F9: STATUS in, LINE out');
+            sy.setLabel(0x8000, 'mystart');
+            m.portOut(0x00FA, 0x00); m.portOut(0x00FB, 2);
+            assert(sy.nameAt(m, 0x8000) === 'mystart' && sy.lookup('MYSTART').addr === 0x8000, 'a label of the user, in any case');
+            sy.setLabel(0x8000, 'p5only', 5);
+            assert(sy.nameAt(m, 0x8000) === 'mystart', 'a page-5 label does not name page 2');
+            m.portOut(0x00FB, 5);
+            assert(sy.nameAt(m, 0x8000) === 'p5only', 'and names page 5');
+            assert(sy.resolveSpec('R0:ERROR') === 'R0:8' && sy.resolveSpec('mystart-8010') === '8000-8010', 'names in a breakpoint spec');
+            sy.setLabel(0x8000, '');
+            assert(!sy.lookup('mystart'), 'a label taken away');
+        }
+
+        // ---------------------------------------------------------------
+        section('Screen viewer');
+        {
+            assert(screenByteAt(1, 0, 0).offset === 0 && screenByteAt(1, 0, 1).offset === 0x100 &&
+                   screenByteAt(1, 0, 8).offset === 0x20 && screenByteAt(1, 0, 64).offset === 0x800, 'mode 1: in thirds, as the Spectrum');
+            assert(screenByteAt(1, 16, 9).attr === 0x1800 + 32 + 1, 'mode 1: 8x8 attributes after the pixels');
+            assert(screenByteAt(2, 16, 9).offset === 9 * 32 + 1 && screenByteAt(2, 16, 9).attr === 0x2000 + 9 * 32 + 1, 'mode 2: linear, attributes at 2000');
+            assert(screenByteAt(4, 8, 2).offset === 2 * 128 + 2 && screenBase(5, 4) === 4 << 14 && screenBase(5, 1) === 5 << 14,
+                   'modes 3-4: 128 bytes a line, on the even page');
+            // each mode against the machine's own picture
+            const m = new SamCoupe();
+            for (let i = 0; i < 16; i++) m.clut[i] = (i * 7 + 3) & 0x7F;
+            for (let i = 0; i < 0x8000; i++) m.ram[(6 << 14) + i] = (i * 37 + (i >> 7)) & 0xFF;
+            m.hmpr = 0x40;                                           // mode 3 colours from CLUT 8-11
+            const out = new Uint32Array(512 * 192);
+            for (const mode of [1, 2, 3, 4]) {
+                m.vmpr = 6 | ((mode - 1) << 5);
+                m.rpos = 0; m.renderTo(1e9);
+                renderScreen(m.ram, 6, mode, m.clut, (m.hmpr >> 3) & 0x0C, !!(m.frames & 16), out);
+                let bad = 0;
+                for (let y = 0; y < 192; y++) for (let x = 0; x < 512; x++) {
+                    if (out[y * 512 + x] !== m.fb[(BORDER_Y + y) * FB_W + BORDER_X * 2 + x]) bad++;
+                }
+                assert(bad === 0, `mode ${mode}: the viewer draws what the machine draws`, `${bad} pixels differ`);
+            }
+        }
+
+        {
+            // a palette changed half way down (a line interrupt's work): the
+            // viewer with the machine's line CLUTs draws what the beam drew
+            const m = new SamCoupe();
+            for (let i = 0; i < 0x6000; i++) m.ram[(6 << 14) + i] = (i * 13) & 0xFF;
+            for (let i = 0; i < 16; i++) m.clut[i] = i;
+            m.vmpr = 6 | 0x60;
+            m.rpos = 0;
+            m.renderTo(SCREEN_T + (TOP + 100) * T_LINE);            // lines 0-99 drawn
+            for (let i = 0; i < 16; i++) m.clut[i] = 0x70 - i;       // then the palette changes
+            m.renderTo(1e9);
+            const out = new Uint32Array(512 * 192);
+            const diff = (o) => { let bad = 0; for (let y = 0; y < 192; y++) for (let x = 0; x < 512; x++) if (o[y * 512 + x] !== m.fb[(BORDER_Y + y) * FB_W + BORDER_X * 2 + x]) bad++; return bad; };
+            renderScreen(m.ram, 6, 4, m.clut, 0, false, out, m.lineClut, m.lineMd3);
+            assert(diff(out) === 0, 'palette changed at line 100: the line CLUTs draw what the machine drew', `${diff(out)} pixels differ`);
+            renderScreen(m.ram, 6, 4, m.clut, 0, false, out);
+            assert(diff(out) > 0, 'and one CLUT for the whole screen does not');
+        }
+
+        // ---------------------------------------------------------------
+        section('Export: screenshots, GIF, ZIP');
+        {
+            const m = new SamCoupe();
+            for (let i = 0; i < m.fb.length; i++) m.fb[i] = (0xFF000000 | (i * 2654435761)) >>> 0;
+            const px = (img, x, y) => new Uint32Array(img.data.buffer)[y * img.width + x];
+            const fbAt = (x2, y) => m.fb[(BORDER_Y + y) * FB_W + BORDER_X * 2 + x2];   // x2: one of the 512 points across
+            const sz = (img) => img.width + 'x' + img.height;
+            // SimCoupe's sizes, whatever the mode
+            assert(sz(samImage(m.fb, 1, 'screen')) === '512x384' && sz(samImage(m.fb, 1, 'border')) === '640x480', '100%: 512x384, 640x480 with the border');
+            assert(sz(samImage(m.fb, 0.5, 'screen')) === '256x192' && sz(samImage(m.fb, 0.5, 'border')) === '320x240', '50%: 256x192, 320x240');
+            assert(sz(samImage(m.fb, 2, 'screen')) === '1024x768', '200%: 1024x768');
+            assert(sz(samImage(m.fb, 1, 'screen', true)) === '512x192' && sz(samImage(m.fb, 2, 'screen', true)) === '1024x384', 'raw: 512x192, 1024x384');
+            const full = samImage(m.fb, 1, 'screen'), raw = samImage(m.fb, 1, 'screen', true), half = samImage(m.fb, 0.5, 'screen');
+            let exact = true;
+            for (let y = 0; y < 192 && exact; y++) for (let x = 0; x < 512; x++) {
+                const f = fbAt(x, y);
+                if (px(raw, x, y) !== f || px(full, x, 2 * y) !== f || px(full, x, 2 * y + 1) !== f) { exact = false; break; }
+            }
+            assert(exact, '100%: every one of the 512 points (mode 3 whole), a line twice; raw a line once');
+            assert(px(half, 5, 7) === fbAt(10, 7), '50%: a point a SAM pixel (every other of the 512)');
+            const reg = samImage(m.fb, 1, { x: 10, y: 20, w: 8, h: 4 });
+            assert(sz(reg) === '16x8' && px(reg, 1, 0) === fbAt(21, 20), 'a region in SAM pixels, from its corner');
+            const g = new GifEncoder(4, 2);
+            g.addFrame(new Uint8ClampedArray(32).fill(255), 4);
+            g.addFrame(new Uint8ClampedArray(32), 4);
+            const gif = g.finish();
+            assert(String.fromCharCode(...gif.slice(0, 6)) === 'GIF89a' && gif[gif.length - 1] === 0x3B, 'GIF: header and trailer (core/gif-zip.js)');
+            const z = createZip([{ name: 'a.png', data: new Uint8Array([1, 2, 3]) }]);
+            assert(z[0] === 0x50 && z[1] === 0x4B && z.length === 30 + 5 + 3 + 46 + 5 + 22, 'ZIP: one stored file');
+        }
+
+        // ---------------------------------------------------------------
+        section('History and calls');
+        {
+            const m = new SamCoupe();
+            m.portOut(0x00FA, 0x20 | 1);                             // RAM everywhere
+            // 8000: CALL 8010; HALT    8010: NOP; RET
+            [0xCD, 0x10, 0x80, 0x76].forEach((b, i) => m.write(0x8000 + i, b));
+            [0x00, 0xC9].forEach((b, i) => m.write(0x8010 + i, b));
+            m.cpu.pc = 0x8000; m.cpu.sp = 0xC000; m.cpu.iff1 = false;
+            m.tracking = true;
+            m._step();
+            assert(m.callStack.length === 1 && m.callStack[0].from === 0x8000 && m.callStack[0].to === 0x8010, 'CALL: on the call stack');
+            m._step(); m._step();
+            assert(m.callStack.length === 0 && m.cpu.pc === 0x8003, 'RET: off it');
+            assert(m.getHistory(3).join(',') === [0x8000, 0x8010, 0x8011].join(','), 'history: the three, oldest first');
+        }
+
+        // ---------------------------------------------------------------
+        section('The ROM, and the debugger');
+        let rom = null;
+        try {
+            const r = await fetch('../roms/samcoupe.rom');
+            if (r.ok) rom = await r.arrayBuffer();
+        } catch (e) { /* none */ }
+        if (!rom || rom.byteLength !== 32768) {
+            log('  skipped: roms/samcoupe.rom is not here', 'note');
+        } else {
+            const m = new SamCoupe();
+            m.loadRom(rom);
+            for (let i = 0; i < 300; i++) m.runFrame();
+            const press = (k) => { m.key(k, true); for (let i = 0; i < 4; i++) m.runFrame(); m.key(k, false); for (let i = 0; i < 4; i++) m.runFrame(); };
+            press('SPACE'); for (let i = 0; i < 50; i++) m.runFrame();
+            for (const k of ['P', 'R', 'I', 'N', 'T', 'SPACE', '7']) press(k);
+            press('RETURN'); for (let i = 0; i < 20; i++) m.runFrame();
+            assert(((m.vmpr >> 5) & 3) === 3, 'BASIC in mode 4');
+            // what PRINT 7 printed: the screen is not one colour
+            const fb = m.fb; let other = 0;
+            for (let i = 0; i < fb.length; i++) if (fb[i] !== fb[0]) other++;
+            assert(other > 100, 'PRINT 7 drew something', `${other} pixels`);
+
+            m.addTrigger({ type: 'exec', start: 0x0038 });
+            let hit = m.runFrame();
+            assert(hit && hit.type === 'exec' && m.cpu.pc === 0x38, 'exec breakpoint at 0038 stops there');
+            hit = null; for (let i = 0; i < 3 && !hit; i++) hit = m.runFrame();
+            assert(hit && m.cpu.pc === 0x38, 'resumed, it runs past and stops at the next interrupt');
+            m.clearTriggers();
+            m.addTrigger({ type: 'exec', start: 0x0038, page: 'R1' });
+            hit = null; for (let i = 0; i < 3 && !hit; i++) hit = m.runFrame();
+            assert(!hit, 'R1:0038 does not stop while ROM0 is paged there');
+            m.clearTriggers();
+            assert(m.parseAddressSpec('31:8000') && !m.parseAddressSpec('32:8000'), 'pages 0-31');
+            m.addTrigger({ type: 'port_in', start: 0xFE, mask: 0xFF });
+            hit = null; for (let i = 0; i < 3 && !hit; i++) hit = m.runFrame();
+            assert(hit && hit.direction === 'in' && (hit.port & 0xFF) === 0xFE, 'port breakpoint: the keyboard scan reads 254');
+            m.clearTriggers();
+            m.addTrigger({ type: 'write', start: 0x5C00, end: 0x5CFF });
+            hit = null; for (let i = 0; i < 3 && !hit; i++) hit = m.runFrame();
+            assert(hit && hit.type === 'write' && hit.addr >= 0x5C00 && hit.addr <= 0x5CFF, 'write watchpoint on the system variables');
+            m.clearTriggers();
+            let r = m.runToInterrupt();
+            assert(r.type === 'done' && m.cpu.pc === 0x38, 'runToInterrupt: at 0038');
+            const sp0 = m.cpu.sp;
+            r = m.runToRet();
+            assert(r.type === 'done' && m.cpu.sp > sp0, 'runToRet: the stack is back above');
+            let call = -1;
+            for (let i = 0; i < 2000 && call < 0; i++) { if (m.read(m.cpu.pc) === 0xCD) call = m.cpu.pc; else m.stepInto(); }
+            if (call >= 0) {
+                const sp = m.cpu.sp;
+                m.stepOver();
+                assert(m.cpu.pc === ((call + 3) & 0xFFFF) && m.cpu.sp === sp, 'stepOver a CALL: the next instruction, same stack');
+            } else {
+                log('  no CALL met to step over', 'note');
+            }
+        }
+
+        section('Tape');
+        if (!rom || rom.byteLength !== 32768) {
+            log('  skipped: roms/samcoupe.rom is not here', 'note');
+        } else {
+            const romBytes = new Uint8Array(rom);
+            const hk = findRomHooks(romBytes);
+            assert(hk.ldstrt === 0xE679 && hk.loadExit === 0xE739 && hk.loadFail === 0xE6F5 && hk.svldcom === 0xE612 && hk.edglp === 0x2053,
+                   'the ROM loader found by its bytes, where ROM 3.0 has it', JSON.stringify(hk));
+            // a TAP of one block: type 0x13, 4 bytes, the parity
+            const body = [0x13, 0xDE, 0xAD, 0xBE, 0xEF];
+            const par = body.reduce((x, y) => x ^ y, 0);
+            const blk = [...body, par];
+            const tap = new Uint8Array([blk.length & 0xFF, blk.length >> 8, ...blk]);
+            const set = () => {
+                const m = new SamCoupe(); m.loadRom(rom);
+                m.portOut(0x00FA, 0x40 | 0x20 | 0);                  // RAM in A/B, ROM1 in D
+                m.portOut(0x00FB, 2);
+                m.tape.insert(tap, 't.tap');
+                const c = m.cpu;
+                c.h = 0x80; c.l = 0x00; c.d = 0; c.e = 4; m.write(0x5AC8, 0);
+                c.pc = hk.ldstrt - 1; c.iff1 = false;
+                return m;
+            };
+            let m = set(); m.cpu.a_ = 0x13;
+            m._step();
+            assert(m.cpu.pc === hk.loadExit && m.read(0x8000) === 0xDE && m.read(0x8003) === 0xEF && m.cpu.l === 0,
+                   'fast load: the block at HL, out through LOADEXIT with the parity 0');
+            assert(m.tape.player.currentBlock === 1 && !m.tape.playing, 'and the tape on at the next block, stopped');
+            m = set(); m.cpu.a_ = 0x10;
+            m._step();
+            assert(m.cpu.pc === hk.loadFail && !(m.cpu.f & 0x41) && m.read(0x8000) === 0, 'a type it does not wait for: LOADFAIL, NZ NC, nothing written');
+            m = set(); m.tape.traps = false; m.cpu.a_ = 0x13;
+            m._step();
+            assert(m.cpu.pc !== hk.loadExit && m.tape.playing, 'traps off: the ROM runs on, the tape plays');
+        }
+
+        section('SAM BASIC in the Explorer');
+        {
+            const N = (v) => [0x0E, 0, 0, v & 0xFF, v >> 8, 0];              // a small integer's 5 bytes
+            const line = (n, body) => [n >> 8, n & 0xFF, (body.length + 1) & 0xFF, (body.length + 1) >> 8, ...body, 0x0D];
+            const t = (s) => [...s].map(c => c.charCodeAt(0));
+            const prog = new Uint8Array([
+                ...line(10, [0xE1, 0xFF, 0x63, ...t('0'), ...N(0), ...t(','), ...t('0'), ...N(0)]),   // POKE DVAR 0,0
+                ...line(20, [0x9C, ...t('a='), 0xFF, 0x43, ...t('101'), ...N(5)]),                  // LET a=BIN 101
+                ...line(30, [...t('go'), 0x0E, 0x11, 0x22, 0x33, 0x44, 0x55, ...t(':s1')]),         // a procedure, its hidden pointer
+                ...line(40, [0xD8, ...t('(x)'), 0x8D, 0xB1]),                                       // IF (x) THEN STOP
+                ...line(50, [0xB7, ...t('hi '), 0x22]),                                             // REM keeps its text
+                ...line(60, [0x9C, ...t('b='), ...t('7'), ...N(9)]),                                // a number that is not as written
+                0xFF,
+            ]);
+            const ls = decodeSamBasicProgram(prog);
+            const txt = ls.map(l => l.number + ' ' + l.text);
+            assert(ls.length === 6, 'six lines, up to the 0xFF', txt.join(' / '));
+            assert(txt[0] === '10 POKE DVAR 0,0', 'commands one byte, functions FF and a byte', txt[0]);
+            assert(txt[1] === '20 LET a=BIN 101', 'BIN digits are its number', txt[1]);
+            assert(txt[2] === '30 go:s1', "a procedure's pointer is not shown", txt[2]);
+            assert(txt[3] === '40 IF (x) THEN STOP', 'spaces around commands', txt[3]);
+            assert(txt[4] === '50 REM hi "', 'REM as written', txt[4]);
+            assert(txt[5] === '60 LET b={{9}}' && ls[5].obfuscations[0].actual === 9, 'a hidden number shows its value', txt[5]);
+        }
+
+        section('CP/M: Pro-DOS disks');
+        {
+            const cpm = new Uint8Array(737280);                 // 80 x 2 x 9 x 512
+            [...'SAM Coupe Pro-Dos.'].forEach((c, k) => { cpm[16 + k] = c.charCodeAt(0); });
+            assert(isProDosDisk(loadSamDisk(cpm)) && !isProDosSystem(loadSamDisk(cpm)), 'a Pro-DOS (CP/M) disk by its first sector');
+            assert(!isProDosDisk(loadSamDisk(new Uint8Array(737280))), 'a blank 9-sector disk is not one');
+            const v2 = cpm.slice();
+            [...'SAM Coupe Pro-DOS'].forEach((c, k) => { v2[16 + k] = c.charCodeAt(0); }); v2[33] = 0;
+            [...'LOAD    COM'].forEach((c, k) => { v2[0x1201 + k] = c.charCodeAt(0); });     // user 0 at 0x1200
+            assert(isProDosDisk(loadSamDisk(v2)), "Pro-DOS 2's disks: SAM Coupe Pro-DOS");
+            assert(cpmHasFile(loadSamDisk(v2), 'LOAD', 'COM') && !cpmHasFile(loadSamDisk(cpm), 'LOAD', 'COM'), 'LOAD.COM in its CP/M directory');
+            const sys = makeFileDisk(new Uint8Array(600)).disk || makeFileDisk(new Uint8Array(600));
+            assert(!isProDosSystem(sys), 'a SAMDOS disk without procode is not the system disk');
+        }
+
+        section('Quazar Surround');
+        {
+            const q = new SamCoupe();
+            q.reset();
+            assert(q.portIn(0x00D0) === 0x80 && (q.portIn(0x02D0), q.portIn(0x00D0)) === 0xA0
+                && (q.portIn(0x03D0), q.portIn(0x00D0)) === 0x80, 'status: bit 7, bit 5 set by B=2, cleared by B=3');
+            q.portOut(0x00D0, 0xFF); q.portOut(0x03D0, 0x00);
+            q._audioFrame();
+            const l = q.audioL[q.audioL.length - 1], r = q.audioR[q.audioR.length - 1];
+            assert(l > 0.25 && r < -0.25, 'front left up, rear right down: in the stereo out', `${l} ${r}`);
+            q.quazarOn = false; q.reset();
+            assert(q.portIn(0x00D0) === 0xFF, 'taken out: port 208 reads FF');
+        }
+
+        section('DACs (SimCoupe\'s devices)');
+        {
+            const level = (q) => { q._audioFrame(); return [q.dac[0], q.dac[1], q.dac[2], q.dac[3]].join(','); };
+            const q = new SamCoupe();
+            q.parallel = [2, 1]; q.reset();
+            q.portOut(0x00E8, 0x10); q.portOut(0x00E9, 1);      // SAMDAC: data, strobe to 1: left
+            q.portOut(0x00E8, 0x20); q.portOut(0x00E9, 0);      // then to 0: right
+            assert(level(q) === '16,32,128,128', 'SAMDAC on printer port 1: strobe to 1 left, to 0 right', level(q));
+            q.portOut(0x00EA, 0x40);
+            assert(level(q) === '64,64,128,128', 'a DAC on printer port 2: both sides');
+            q.dac7c = 2; q.portOut(0x007E, 1); q.portOut(0x007F, 2);
+            assert(level(q) === '64,64,2,1', 'SAMVox: 7E right 2, 7F left 2');
+            q.dac7c = 3; q.portOut(0x007D, 0xA5);
+            assert(level(q) === '64,64,80,160', 'Paula: 7D a nibble each side on the second DAC');
+            q.dac7c = 1; q.reset();
+            q.portOut(0x7F7F, 0xC1);
+            assert(q.portIn(0x7E7F) === 0xA0, 'Blue Alpha: mode 2 set, port C reads A0');
+            q.portOut(0x7D7F, 0xFE);                                  // its DAC on: the clock runs
+            q.portOut(0x7C7F, 0x33);
+            const c0 = q.portIn(0x7E7F) & 1; q.cpu.tStates += Math.round(6e6 / 18000 / 2);
+            const c1 = q.portIn(0x7E7F) & 1;
+            assert(level(q) === '51,51,128,128' && c1 !== c0, 'Blue Alpha: port A the sample, the clock bit turns over', `${level(q)} ${c0}${c1}`);
+            assert(q.portIn(0x7C7F) === 0x33, 'Blue Alpha: port A reads back');
+        }
+
+        section('Disk sets: their order by their names');
+        {
+            const { orderDisks, diskLabel, diskPlace } = await import('../core/disk-set.js');
+            const tosec = orderDisks(['NetWalk (1998) (Disk 3 of 3).trd', 'readme.mgt', 'NetWalk (1998) (Disk 1 of 3).trd', 'NetWalk (1998) (Disk 2 of 3).trd']);
+            assert(tosec.join('|') === 'NetWalk (1998) (Disk 1 of 3).trd|NetWalk (1998) (Disk 2 of 3).trd|NetWalk (1998) (Disk 3 of 3).trd|readme.mgt',
+                '(Disk N of M) gives the place, the rest after', tosec.join('|'));
+            assert(orderDisks(['s_hd-boot.dsk', 's10.dsk', 's2.dsk', 's1.dsk']).join(',') === 's1.dsk,s2.dsk,s10.dsk,s_hd-boot.dsk',
+                'else by name: numbers by their value, punctuation not counted');
+            assert(diskLabel('G (Disk 1 of 2) (Side B).dsk') === 'Disk 1 of 2 Side B' && diskLabel('dir/s1.dsk') === 's1.dsk', 'what a disk is called in its set');
+            assert(diskPlace('x (Side A).mgt').join() === '0,1' && diskPlace('x.mgt') === null, '(Side A) a place too; no place: null');
+        }
+
+        section('The SAA as a DAC');
+        {
+            const q = new SamCoupe(); q.reset();
+            const saa = (r, v) => { q.saa.writeAddress(r); q.saa.writeData(v); };
+            saa(0x1C, 1); saa(0x14, 0); saa(0x15, 0);                  // on, no tone, no noise
+            saa(0x18, 0x82);                                          // envelope 0 on, maximum
+            saa(0x02, 0xF0);                                          // channel 2: right 15, left 0
+            const [l, r] = q.saa.run(256);
+            assert(l === 0 && r > 0.1, 'tone and noise off, envelope on: channel 2 its amplitude at once', `${l} ${r}`);
+            saa(0x18, 0x00);
+            assert(q.saa.run(256)[1] === 0, 'envelope off, nothing on: silent');
+        }
+
+        section('CP/M: the files on a Pro-DOS disk');
+        {
+            const img = new Uint8Array(737280);
+            [...'SAM Coupe Pro-DOS'].forEach((c, k) => { img[16 + k] = c.charCodeAt(0); });
+            img.fill(0xE5, 0x1200, 0x1200 + 8192);             // an empty directory
+            const entry = (at, name, ext, x, rc, blocks) => {
+                const o = 0x1200 + at * 32;
+                img[o] = 0;
+                [...name.padEnd(8) + ext.padEnd(3)].forEach((c, k) => { img[o + 1 + k] = c.charCodeAt(0); });
+                img.fill(0, o + 12, o + 32);
+                img[o + 12] = x; img[o + 15] = rc;
+                blocks.forEach((b, k) => { img[o + 16 + 2 * k] = b; });
+            };
+            // BIG.DAT: 16K + 256 bytes in two extents, blocks 4-11 then 20
+            entry(0, 'BIG', 'DAT', 1, 2, [20]);                // its second extent first
+            entry(1, 'BIG', 'DAT', 0, 128, [4, 5, 6, 7, 8, 9, 10, 11]);
+            entry(2, 'RUN', 'COM', 0, 1, [12]);
+            for (let b = 4; b <= 20; b++) img.fill(b, 0x1200 + b * 2048, 0x1200 + (b + 1) * 2048);
+            const lin = proDosImage(img), files = listProDosFiles(lin);
+            const big = files.find(f => f.name === 'BIG.DAT'), run = files.find(f => f.name === 'RUN.COM');
+            assert(files.length === 2 && big && run, 'two files, the extents of one put together', files.map(f => f.name).join(','));
+            assert(big.length === 16384 + 256 && big.data[0] === 4 && big.data[16383] === 11 && big.data[16384] === 20, 'extents in order, by their number');
+            assert(run.length === 128 && run.startAddr === 0x100, 'a .COM, one record, at 0100');
+            assert(proDosUsage(lin).used === 4 + 10 && proDosUsage(lin).total === 357, 'blocks used of 357');
+            assert(proDosImage(new Uint8Array(737280)) === null, 'not a Pro-DOS disk: null');
+        }
+
+        section('SAM tape headers');
+        {
+            // as Kaboom!'s: a program at 5CD5, 1151 bytes, its program 532 bytes, LINE 10
+            const hd = (type, name, bytes) => {
+                const b = new Uint8Array(82); b[0] = 1; b[1] = type;
+                [...name.padEnd(15)].forEach((c, k) => { b[2 + k] = c.charCodeAt(0); });
+                for (const [at, v] of Object.entries(bytes)) b[1 + +at] = v;
+                return b;
+            };
+            const p = parseSamTapeHeader(hd(16, 'Kaboom!', { 16: 0, 17: 0x14, 18: 0x82, 31: 0, 32: 0xD5, 33: 0x9C, 34: 0, 35: 0x7F, 36: 0x84, 37: 0, 38: 10, 39: 0 }));
+            assert(p && p.name === 'Kaboom!' && p.typeId === 0, 'a program header', JSON.stringify(p));
+            assert(p.startAddress === 0x5CD5 && p.dataLength === 1151 && p.varsOffset === 532 && p.autostart === 10, 'where, how long, its program, LINE 10');
+            const c = parseSamTapeHeader(hd(19, 'ka0.c', { 31: 0x61, 32: 0xBE, 33: 0xBD, 34: 0, 35: 0x42, 36: 0xBF, 37: 0xFF }));
+            assert(c.typeId === 3 && c.startAddress === 0xBDBE && c.dataLength === 16194 && c.execAddress === null, 'a code header: page 1 offset BDBE is BDBE');
+            assert(parseSamTapeHeader(new Uint8Array(19)) === null && parseSamTapeHeader(hd(3, 'x', {})) === null, "a Spectrum header, or a type that is not the SAM's: none");
+        }
+
+        section('Done');
+        log(`\n${passed} passed, ${failed} failed`, failed ? 'fail' : 'pass');
+        document.title = failed ? 'FAIL' : 'PASS';
+    </script>
+</body>
+</html>

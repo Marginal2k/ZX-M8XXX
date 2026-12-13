@@ -3293,8 +3293,9 @@ import { API, API_VERSION, API_CATEGORIES, buildCapabilities, checkRequired } fr
     });
 
     // File Loader (extracted to ui/file-loader.js)
+    let diskSetAPI;
     ({ handleLoadResult, updateMediaIndicator, updateDriveSelector, getSelectedDriveIndex,
-       getAvailableDiskSystems } =
+       getAvailableDiskSystems, diskSet: diskSetAPI } =
         initFileLoader({
             getSpectrum: () => spectrum,
             romData,
@@ -3314,6 +3315,8 @@ import { API, API_VERSION, API_CATEGORIES, buildCapabilities, checkRequired } fr
             showRomModal, isRomModalVisible,
             setDisasm: (v) => { disasm = v; }
         }));
+    // the disk set for drive A (ui/disk-set-ui.js), for the tests and the console
+    window.zxDiskSet = diskSetAPI;
 
     // Frame Export & PSG Recording (extracted to ui/frame-export.js)
     const { getExportBaseName, GifEncoder, createZip, exportSelectedLoop } = initFrameExport({
