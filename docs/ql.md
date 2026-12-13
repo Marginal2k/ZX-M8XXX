@@ -40,8 +40,10 @@ F3 as on the Spectrum page: F3 is a QL key.
 QLRun's QSound card sits at $C0000-$C3FFF, so with it the ROM's RAM test
 stops at $C0000: 640K, whatever the RAM is set to. The page leaves QSound
 off at 896K; the player picks 896K (and no QSound) for a program bigger than
-640K holds (code + dataspace > 500K), as the 2026 OutSoftware ports are
-(Prince of Persia, The Secret of Monkey Island).
+640K holds, as the 2026 OutSoftware ports are: code + dataspace past 500K
+(Prince of Persia, The Secret of Monkey Island), code a BASIC loader RESPRs
+room for and LBYTES in, or a loader that checks RAMTOP for 896K
+(Wolfenstein 3D: `PEEK_L(163868)<999424`).
 
 ## ROMs
 
