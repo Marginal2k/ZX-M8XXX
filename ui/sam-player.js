@@ -15,6 +15,7 @@
 import { createSamApp, KEYMAP } from './sam-app.js';
 import { createTouchJoystick } from './touch-joystick.js';
 import { createSamKeyboard } from './sam-vkbd.js';
+import { diskSetControls } from './player-disk-set.js';
 
 const ICON = { reset: '⟲', sound: '🔊', mute: '🔇', full: '⛶', joy: '🎮', keys: '⌨' };
 
@@ -76,7 +77,10 @@ export async function createSamPlayer(container, opts = {}) {
     const statusEl = { set textContent(t) { if (t) lastSay = t; } };
     let app;
     try {
-        app = await createSamApp({ canvas, status: statusEl, romBase: opts.romBase || 'roms/' });
+        // a release on more than one disk: ◀ Disk ▶ in the bar (ui/sam-app.js keeps the set)
+        const setBar = diskSetControls(bar);
+        bar.prepend(setBar.box);
+        app = await createSamApp({ canvas, status: statusEl, romBase: opts.romBase || 'roms/', diskSet: setBar });
     } catch (e) {
         status('The SAM Coupé ROM (roms/samcoupe.rom) is missing', 'error');
         throw e;
@@ -193,5 +197,5 @@ export async function createSamPlayer(container, opts = {}) {
     canvas.focus({ preventScroll: true });
     // runFrames(n): n frames as the player runs them, for scripts and tests
     return { sam: app.machine, machine: 'samcoupe', hardware: { machine: 'samcoupe' }, restart, setFullscreen, setSound,
-             screenshot, destroy, runFrames: app.runFrames };
+             screenshot, destroy, runFrames: app.runFrames, diskSet: app.diskSet, setDisk: app.setDisk };
 }

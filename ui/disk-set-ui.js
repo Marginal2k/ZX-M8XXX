@@ -64,7 +64,8 @@ const fileLike = (name, data) => ({
 
 /**
  * The set itself. getSpectrum: the machine; onChange(set): to redraw.
- *   make(files)  files: [{ name, data }] -> its first item to boot, or null (fewer than two)
+ *   make(files, first)  files: [{ name, data }] -> the item to boot (first's, else
+ *                the first in order), or null (fewer than two)
  *   swap(k)      -> the load result of the set's k-th disk, put into drive 0
  *   noteInserted(drive, name)  something else went into drive 0: the set is over
  */
@@ -79,11 +80,13 @@ export function createDiskSet({ getSpectrum, onChange = () => {} }) {
         label() { return set ? `${set.i + 1}/${set.items.length} ${diskLabel(set.items[set.i].name)}` : ''; },
         title() { return set ? set.items.map((x, k) => `${k + 1}: ${x.name}`).join('\n') : ''; },
 
-        make(files) {
+        // first: the name of the disk to start with (else the first in order)
+        make(files, first = '') {
             const items = orderDisks(files).map(x => ({ name: x.name, loadName: x.name, data: new Uint8Array(x.data) }));
-            set = items.length > 1 ? { items, i: 0, ctrl: null } : null;
+            const i = Math.max(0, items.findIndex(x => x.name === first));
+            set = items.length > 1 ? { items, i, ctrl: null } : null;
             onChange(api);
-            return set ? set.items[0] : null;
+            return set ? set.items[i] : null;
         },
         clear() {
             if (!set) return;

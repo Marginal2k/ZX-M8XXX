@@ -20,6 +20,7 @@
 // and Space.
 
 import { createQlApp } from './ql-app.js';
+import { diskSetControls } from './player-disk-set.js';
 import { createTouchJoystick } from './touch-joystick.js';
 
 const ICON = { reset: '⟲', sound: '🔊', mute: '🔇', full: '⛶', joy: '🎮' };
@@ -85,9 +86,13 @@ export async function createQlPlayer(container, opts = {}) {
     let lastSay = '';
     const statusEl = { set textContent(t) { if (t) lastSay = t; } };
     let app;
+    // a release on more than one cartridge or floppy: ◀ Disk ▶ in the bar (ui/ql-app.js keeps the set)
+    const setBar = diskSetControls(bar);
+    bar.prepend(setBar.box);
     try {
         app = await createQlApp({ canvas, status: statusEl, romBase: opts.romBase || 'roms/', keep: false,
-            config: { rom: 'js', ram: 640, tk2: false, mouse: 'qimsi', qsound: true, fast: true }, fitMedium: true });
+            config: { rom: 'js', ram: 640, tk2: false, mouse: 'qimsi', qsound: true, fast: true }, fitMedium: true,
+            diskSet: setBar });
     } catch (e) {
         status('The QL ROM (roms/ql-js.rom) is missing', 'error');
         throw e;
@@ -182,5 +187,5 @@ export async function createQlPlayer(container, opts = {}) {
     canvas.focus({ preventScroll: true });
     // runFrames(n): n frames as the player runs them, for scripts and tests
     return { ql: q, app, machine: 'ql', hardware: { machine: 'ql' }, restart, setFullscreen, setSound,
-             screenshot, destroy, runFrames: app.runFrames };
+             screenshot, destroy, runFrames: app.runFrames, diskSet: app.diskSet, setDisk: app.setDisk };
 }

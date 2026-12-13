@@ -193,6 +193,26 @@
                 const r = await play('url=headless/dmausc/DARTSDMA.SCL&hw=pentagon512,trdos,dmausc', 0);
                 assert(r && r.s.uscOn && r.s.machineType === 'pentagon1024', 'a DMA USC release: the card is in', r && r.msg);
             } else skip('headless/dmausc/DARTSDMA.SCL not present');
+            // headless/diskset/spec2.zip: two TRDs, "Game (Disk 2 of 2).trd" first in the zip
+            if (await ok('../headless/diskset/spec2.zip')) {
+                let r = await play('url=headless/diskset/spec2.zip&hw=pentagon128,trdos', 0);
+                const doc = document.getElementById('app').contentDocument;
+                const box = doc.querySelector('.zxm8-diskset');
+                const inA = () => (r.s.loadedBetaDisks[0] || {}).name || '';
+                assert(r && r.p.diskSet() && r.p.diskSet().index === 0 && /Disk 1 of 2/.test(inA()) && box.style.display === 'inline-flex',
+                       'a zip with two disks: a set, its first disk in, ◀ Disk ▶ in the bar', r && inA());
+                r.s.memory.write(0x9000, 0x5A);
+                await r.p.setDisk(1);
+                assert(/Disk 2 of 2/.test(inA()) && r.s.memory.read(0x9000) === 0x5A && /2\/2/.test(box.textContent),
+                       '  Next puts disk 2 in, the machine running on', inA());
+                r = await play('url=headless/diskset/spec2.zip&hw=pentagon128,trdos&launch=' + encodeURIComponent('Game (Disk 2 of 2).trd'), 0);
+                assert(r && r.p.diskSet().index === 1 && /Disk 2 of 2/.test(inA()), '  the file named to run starts the set', r && inA());
+            } else skip('headless/diskset/spec2.zip not present');
+            if (await ok('../headless/saa/krunel2068_en.tap')) {
+                const r = await play('url=headless/saa/krunel2068_en.tap&hw=zx128,saa', 0);
+                const doc = document.getElementById('app').contentDocument;
+                assert(r && !r.p.diskSet() && doc.querySelector('.zxm8-diskset').style.display === 'none', 'a single file: no ◀ Disk ▶');
+            }
             if (await ok('../headless/tsfm/tech_support.sna')) {
                 const r = await play('url=headless/tsfm/tech_support.sna&hw=zx128,tsfm', 50);
                 // keyed at some moment: between two notes none may be

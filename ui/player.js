@@ -38,6 +38,13 @@ import { hasPlusDSystem, addPlusDSystem, addMgtFile, mgtBasicFile } from '../cor
 import { trdHasBootFile, extractBootFile, isHobetaFile, extractBootFromHobeta, injectBootIntoTrd } from '../core/trd-boot.js';
 import { isSamRelease, createSamPlayer } from './sam-player.js';
 import { isQlRelease, createQlPlayer } from './ql-player.js';
+import { createDiskSet } from './disk-set-ui.js';
+import { orderDisks } from '../core/disk-set.js';
+import { diskSetControls } from './player-disk-set.js';
+
+// The disks that go into the same drive, by ZipLoader's types: a set is
+// made of one kind
+const DISK_KIND = { trd: 'beta', scl: 'beta', udi: 'beta', dsk: 'dsk', mgt: 'mgt', opd: 'opd', d80: 'd80', mdr: 'mdr' };
 
 const ICON = { reset: '⟲', sound: '🔊', mute: '🔇', full: '⛶', joy: '🎮', keys: '⌨' };
 
@@ -146,7 +153,9 @@ export async function create(container, opts = {}) {
     const opusRun = tapBasic(await fetchBytes(bootBase + 'opus-run.tap'));
     // A TR-DOS disk without a "boot" gets ours, one for each TR-DOS: the menu
     // a TR-DOS 5.x boot draws does not run under 4.x and the other way round
+    let swapping = false;           // a set's next disk: as it is, no boot added
     spectrum.onBeforeTrdLoad = (data) => {
+        if (swapping) return data;
         const beta48 = !spectrum.profile.betaDiskDefault && spectrum.betaVariant !== '128';
         const boot = boots[beta48 ? 'trdos4' : 'trdos5'];
         if (!boot || trdHasBootFile(data)) return data;
@@ -225,6 +234,7 @@ export async function create(container, opts = {}) {
         if (closeMenu) closeMenu();
         stopScript();
         diskBytes = null;
+        diskSet.clear();
         spectrum.stop();
         autoLoader.cancelAutoLoad();
         if (spectrum.machineType !== machine) spectrum.setMachineType(machine);
@@ -245,7 +255,10 @@ export async function create(container, opts = {}) {
                 const f = result._zipFiles[media.index];
                 f.data = prepareDisk(f.name, f.data);
                 diskBytes = f.data; diskName = f.name;
+                // more than one disk of its kind: a set, ◀ Disk ▶ in the bar
+                if (media.set) diskSet.make(media.set.map(i => result._zipFiles[i]), f.name);
                 result = spectrum.loadFromZipSelection(result, media.index);
+                diskSet.inserted(result);
             }
         } else {
             const data = prepareDisk(media.name, media.data);
@@ -548,6 +561,25 @@ export async function create(container, opts = {}) {
     btnKeys.id = 'btnVKbd';
     initVirtualKeyboard({ getSpectrum: () => spectrum, appVersion: '', persist: false });
     button(ICON.full, 'Full screen', () => setFullscreen(!document.fullscreenElement));
+    // A release on more than one disk: ◀ Disk ▶ swap the disk in drive A as
+    // a hand would, the machine running on (ui/disk-set-ui.js)
+    const setBar = diskSetControls(bar);
+    bar.prepend(setBar.box);
+    const diskSet = createDiskSet({
+        getSpectrum: () => spectrum,
+        onChange: (s) => setBar.show(s.active, s.label(), s.title()),
+    });
+    async function setDisk(k) {
+        if (!diskSet.active) return;
+        swapping = true;
+        try { await diskSet.swap(k); }
+        catch (e) { status('Disk not changed: ' + e.message, 'error'); }
+        finally { swapping = false; }
+        if (!spectrum.isRunning()) spectrum.start();
+        canvas.focus({ preventScroll: true });
+    }
+    setBar.prev.addEventListener('click', () => setDisk(diskSet.index - 1));
+    setBar.next.addEventListener('click', () => setDisk(diskSet.index + 1));
     function showJoystick(on) {
         joy.show(on);
         btnJoy.classList.toggle('active', on);
@@ -606,7 +638,9 @@ export async function create(container, opts = {}) {
     } catch (e) {
         status(e.message, 'error');
     }
-    return { spectrum, machine, hardware: hw, restart, setFullscreen, setSound, screenshot, destroy };
+    // diskSet(): { names, index } of a release on more than one disk, or null
+    return { spectrum, machine, hardware: hw, restart, setFullscreen, setSound, screenshot, destroy,
+             diskSet: () => (diskSet.active ? { names: diskSet.names, index: diskSet.index } : null), setDisk };
 }
 
 // The boot files the player adds to a TR-DOS disk that has none, as a TRD
@@ -660,7 +694,9 @@ async function fetchBoots(opts) {
 }
 
 // Fetch the release, and if it is an archive choose the file in it to run.
-// Returns { data, name, runName, index } or null when there is no URL.
+// Returns { data, name, runName, index, zip, set } or null when there is no
+// URL. set: when the archive has more than one disk of the kind the file to
+// run is, their indexes (a release on several disks).
 async function fetchMedia(opts, status) {
     if (!opts.url) return null;
     status('Downloading…');
@@ -668,16 +704,23 @@ async function fetchMedia(opts, status) {
     if (!res.ok) throw new Error(`Could not download the file (HTTP ${res.status})`);
     const data = await res.arrayBuffer();
     const name = opts.fileName || nameFromUrl(opts.url) || 'file';
-    let runName = name, index = 0, zip = false;
+    let runName = name, index = 0, zip = false, set = null;
     if (ZipLoader.isZip(data)) {
         zip = true;
         const files = await ZipLoader.findAllSpectrum(data);
         if (!files.length) throw new Error('There is no Spectrum file in the archive');
         index = pickLaunchFile(files.map(f => ({ name: f.name, type: f.type })), opts.launchFilePath);
+        const kind = DISK_KIND[files[index].type];
+        const disks = kind ? files.filter(f => DISK_KIND[f.type] === kind) : [];
+        if (disks.length > 1) {
+            set = disks.map(f => files.indexOf(f));
+            // no file named: the set starts from its first disk
+            if (!opts.launchFilePath) index = files.indexOf(orderDisks(disks)[0]);
+        }
         runName = files[index].name;
     }
     // The loaders tell formats by extension too, so an archive keeps one
-    return { data, name: zip && !fileExt(name) ? name + '.zip' : name, runName, index, zip };
+    return { data, name: zip && !fileExt(name) ? name + '.zip' : name, runName, index, zip, set };
 }
 
 if (typeof window !== 'undefined') window.ZXM8 = { create };

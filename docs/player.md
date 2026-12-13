@@ -67,6 +67,7 @@ const p = await create(document.getElementById('box'), {
     onStatus: (text, kind) => {},
 });
 p.restart(); p.setFullscreen(true); p.setSound(false);
+p.diskSet(); p.setDisk(1);           // a release on several disks
 const png = await p.screenshot(); p.destroy();
 ```
 
@@ -192,6 +193,19 @@ spins up with the interface ROM paged out). On a 128K it takes 128 BASIC
 from the menu and types words letter by letter. It presses a cursor key
 first to clear the report that 128 BASIC shows after a command, then waits
 for the redraw.
+
+### A release on more than one disk
+
+An archive with more than one disk of the kind the file to run is (TR-DOS
+TRD/SCL/UDI, DSK, MGT, Opus, Didaktik, Microdrive; on the SAM its disks, on
+the QL its cartridges or floppies) is a set: ◀ Disk ▶ show at the left of the
+bar, with which disk is in ("1/3 Disk 1 of 3"). The order is the names'
+(core/disk-set.js: "(Disk N of M)" / "(Side X)" first, the rest by name). The
+set starts from `launch` if it names one of them, else from its first disk.
+The buttons swap the disk in the first drive as a hand would, the machine
+running on; what a program wrote to a disk is still there when it comes
+round again. A disk swapped in gets no boot of ours. `p.diskSet()` gives
+`{ names, index }` or null, `p.setDisk(k)` puts the set's k-th disk in.
 
 To try the mouse, `headless/player/mouse.tap` (not in the repository) is a
 BASIC loop that prints X, Y and the buttons and plots where the mouse is.

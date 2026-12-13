@@ -201,3 +201,19 @@ html, body {
     font: bold 12px system-ui, sans-serif;
 }
 .zxm8-key.down { background: rgba(255, 255, 255, .45); }
+
+/* ◀ Disk ▶: a release on more than one disk (ui/player-disk-set.js) */
+.zxm8-diskset {
+    align-items: center;
+    gap: 4px;
+    margin-right: auto;
+    min-width: 0;
+}
+.zxm8-diskset-label {
+    max-width: 40vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--cyan);
+    font-size: 12px;
+}
