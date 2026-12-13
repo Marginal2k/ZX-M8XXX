@@ -304,13 +304,19 @@ export async function createSamApp(o) {
                 if (!files.length) throw new Error('no SAM disk in the ZIP');
                 const want = prefer.split(/[\\/]/).pop().toLowerCase();
                 let f = files.find(x => x.name.split('/').pop().toLowerCase() === want);
+                // a CP/M release: Pro-DOS's system disk and the game's disk,
+                // whichever of the two the file to take names (or neither)
                 let cpmRelease = false;
-                if (!f) {
-                    // a CP/M release: Pro-DOS's system disk and the game's disk
-                    const disks = files.map(x => { try { return { x, d: loadSamDisk(new Uint8Array(x.data)) }; } catch (e) { return null; } }).filter(Boolean);
-                    const sys = disks.find(e => proDosSystem(e.d));
-                    const game = disks.find(e => isProDosDisk(e.d));
-                    if (sys && game) { proDos = new Uint8Array(sys.x.data); f = game.x; cpmRelease = true; }
+                const disks = files.map(x => { try { return { x, d: loadSamDisk(new Uint8Array(x.data)) }; } catch (e) { return null; } }).filter(Boolean);
+                const sys = disks.find(e => proDosSystem(e.d));
+                const game = disks.find(e => isProDosDisk(e.d));
+                if (sys && game) {
+                    const picked = f && disks.find(e => e.x === f);
+                    if (!picked || picked === sys || isProDosDisk(picked.d)) {
+                        proDos = new Uint8Array(sys.x.data);
+                        f = picked && picked !== sys ? f : game.x;
+                        cpmRelease = true;
+                    }
                 }
                 // more than one disk: a set, the first in its order to boot
                 if (drive === 0 && !cpmRelease && files.length > 1) {
