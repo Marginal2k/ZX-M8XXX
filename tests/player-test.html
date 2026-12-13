@@ -208,6 +208,15 @@
                 r = await play('url=headless/diskset/spec2.zip&hw=pentagon128,trdos&launch=' + encodeURIComponent('Game (Disk 2 of 2).trd'), 0);
                 assert(r && r.p.diskSet().index === 1 && /Disk 2 of 2/.test(inA()), '  the file named to run starts the set', r && inA());
             } else skip('headless/diskset/spec2.zip not present');
+            // headless/diskset/fdd3cpm.zip: MONITOR.DSK (first) and CPM.DSK, from headless/fdd3000
+            if (await ok('../headless/diskset/fdd3cpm.zip')) {
+                const r = await play('url=headless/diskset/fdd3cpm.zip&hw=zx48,tos', 0);
+                const names = () => r.s.fdd3000.fdc.drives.map(d => d.name || '').join('|');
+                assert(r && !r.p.diskSet() && names() === 'MONITOR.DSK|CPM.DSK||',
+                       'FDD 3000 CP/M: Monitor Emulator boots from A first, the CP/M disk waits in B, no set', r && names());
+                for (let i = 0; i < 600 && r.s.fdd3000.fdc.drives[0].name !== 'CPM.DSK'; i++) r.s.runFrame();
+                assert(names() === 'CPM.DSK|MONITOR.DSK||', '  then CP/M goes back into A', names());
+            } else skip('headless/diskset/fdd3cpm.zip not present');
             if (await ok('../headless/saa/krunel2068_en.tap')) {
                 const r = await play('url=headless/saa/krunel2068_en.tap&hw=zx128,saa', 0);
                 const doc = document.getElementById('app').contentDocument;

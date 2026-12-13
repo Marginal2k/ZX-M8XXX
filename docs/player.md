@@ -194,6 +194,16 @@ from the menu and types words letter by letter. It presses a cursor key
 first to clear the report that 128 BASIC shows after a command, then waits
 for the redraw.
 
+### CP/M on the Timex FDD 3000
+
+A CP/M disk (`tos` code, a DSK whose boot sector is `ED 56`) runs behind
+Monitor Emulator, the Spectrum's CP/M terminal, booted first from another
+drive. The player puts the release's Monitor Emulator disk (a TOS disk with
+MONITOR on it, in the same archive) into drive B, else `data/boot/monitor.dsk`
+if one is served; the core boots it from A and then puts CP/M back into A.
+The Monitor disk is never the file run nor part of a disk set. Without one
+the player says so.
+
 ### A release on more than one disk
 
 An archive with more than one disk of the kind the file to run is (TR-DOS

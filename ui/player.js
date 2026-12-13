@@ -41,6 +41,8 @@ import { isQlRelease, createQlPlayer } from './ql-player.js';
 import { createDiskSet } from './disk-set-ui.js';
 import { orderDisks } from '../core/disk-set.js';
 import { diskSetControls } from './player-disk-set.js';
+import { Fdd3000 } from '../core/fdd3000.js';
+import { DSKLoader } from '../core/fdc.js';
 
 // The disks that go into the same drive, by ZipLoader's types: a set is
 // made of one kind
@@ -234,6 +236,7 @@ export async function create(container, opts = {}) {
         if (closeMenu) closeMenu();
         stopScript();
         diskBytes = null;
+        monitorDisk = null;
         diskSet.clear();
         spectrum.stop();
         autoLoader.cancelAutoLoad();
@@ -257,6 +260,7 @@ export async function create(container, opts = {}) {
                 diskBytes = f.data; diskName = f.name;
                 // more than one disk of its kind: a set, ◀ Disk ▶ in the bar
                 if (media.set) diskSet.make(media.set.map(i => result._zipFiles[i]), f.name);
+                if (media.monitor >= 0) monitorDisk = result._zipFiles[media.monitor];
                 result = spectrum.loadFromZipSelection(result, media.index);
                 diskSet.inserted(result);
             }
@@ -272,6 +276,10 @@ export async function create(container, opts = {}) {
 
     // An MGT without G+DOS on it gets ours: the +D cannot start one otherwise
     let diskBytes = null, diskName = '';
+    // The Timex FDD 3000's CP/M runs behind Monitor Emulator (the Spectrum's
+    // CP/M terminal), booted from another drive first: the release's own
+    // Monitor disk ({ name, data }), else data/boot/monitor.dsk if served
+    let monitorDisk = null;
     // The rule for every disk system: its own autostart runs; without one,
     // ours (data/boot/) is added if there is one; else the player's menu.
     function prepareDisk(name, data) {
@@ -439,8 +447,18 @@ export async function create(container, opts = {}) {
             if (spectrum.machineType === '+3' && !(result._driveIndex > 0)) autoLoader.startAutoLoadPlus3Disk();
             else start();
         } else if (result.diskInserted && result.diskType === 'fdd3') {
-            spectrum.fdd3000AutoBoot();
+            const drives = spectrum.fdd3000.fdc.drives;
+            if (Fdd3000.diskKind(drives[0].dsk) === 'cpm' && !drives.slice(1).some(d => d.dsk && Fdd3000.isMonitorDisk(d.dsk))) {
+                const m = monitorDisk || { name: 'monitor.dsk', data: await fetchBytes(bootBase + 'monitor.dsk') };
+                if (m.data) await spectrum.loadFile(new File([m.data], m.name.split('/').pop()), 1);
+            }
+            const boot = spectrum.fdd3000AutoBoot();
             start();
+            if (!boot.ok) {
+                status(Fdd3000.diskKind(drives[0].dsk) === 'cpm'
+                    ? "This CP/M disk runs behind Monitor Emulator, and the release has no Monitor Emulator disk" : boot.msg, 'error');
+                return;
+            }
         } else if (result.diskInserted && result.diskType === 'mgt' && spectrum.plusDEnabled) {
             startPlusD();
         } else if (result.diskInserted && result.diskType === 'opd' && spectrum.opusEnabled) {
@@ -696,7 +714,8 @@ async function fetchBoots(opts) {
 // Fetch the release, and if it is an archive choose the file in it to run.
 // Returns { data, name, runName, index, zip, set } or null when there is no
 // URL. set: when the archive has more than one disk of the kind the file to
-// run is, their indexes (a release on several disks).
+// run is, their indexes (a release on several disks). monitor: the index of
+// a Timex FDD 3000 Monitor Emulator disk in it, or -1.
 async function fetchMedia(opts, status) {
     if (!opts.url) return null;
     status('Downloading…');
@@ -704,14 +723,24 @@ async function fetchMedia(opts, status) {
     if (!res.ok) throw new Error(`Could not download the file (HTTP ${res.status})`);
     const data = await res.arrayBuffer();
     const name = opts.fileName || nameFromUrl(opts.url) || 'file';
-    let runName = name, index = 0, zip = false, set = null;
+    let runName = name, index = 0, zip = false, set = null, monitor = -1;
     if (ZipLoader.isZip(data)) {
         zip = true;
         const files = await ZipLoader.findAllSpectrum(data);
         if (!files.length) throw new Error('There is no Spectrum file in the archive');
         index = pickLaunchFile(files.map(f => ({ name: f.name, type: f.type })), opts.launchFilePath);
+        // a Timex FDD 3000 CP/M release may carry Monitor Emulator's disk: it
+        // goes into drive B when needed, never to be run or into the set
+        const isMonitor = (f) => {
+            try { return f.type === 'dsk' && Fdd3000.isMonitorDisk(DSKLoader.parse(f.data)); } catch (e) { return false; }
+        };
+        monitor = files.findIndex(isMonitor);
+        if (monitor === index) {
+            const other = files.findIndex((f, i) => f.type === 'dsk' && i !== monitor && !isMonitor(f));
+            if (other >= 0) index = other; else monitor = -1;
+        }
         const kind = DISK_KIND[files[index].type];
-        const disks = kind ? files.filter(f => DISK_KIND[f.type] === kind) : [];
+        const disks = kind ? files.filter((f, i) => DISK_KIND[f.type] === kind && i !== monitor) : [];
         if (disks.length > 1) {
             set = disks.map(f => files.indexOf(f));
             // no file named: the set starts from its first disk
@@ -720,7 +749,7 @@ async function fetchMedia(opts, status) {
         runName = files[index].name;
     }
     // The loaders tell formats by extension too, so an archive keeps one
-    return { data, name: zip && !fileExt(name) ? name + '.zip' : name, runName, index, zip, set };
+    return { data, name: zip && !fileExt(name) ? name + '.zip' : name, runName, index, zip, set, monitor };
 }
 
 if (typeof window !== 'undefined') window.ZXM8 = { create };
