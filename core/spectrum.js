@@ -81,6 +81,9 @@ import { UartDecoder, MidiAssembler, MIDI_BAUD, MIDI_TX_BIT } from './midi.js';
 import { SAA1099, SAA_CLOCK } from './saa1099.js';
 import { GeneralSound } from './gs.js';
 import { DmaUsc } from './dma-usc.js';
+import { DivMmc } from './divmmc.js';
+import { SdCard } from './sdcard.js';
+import { ZController } from './zcontroller.js';
 import { YM2203FM, YM2203Timers } from './ym2203.js';
 import { Disassembler } from './disasm.js';
 import { Mc146818 } from './cmos.js';
@@ -155,6 +158,26 @@ import { Nvram24c16 } from './nvram.js';
             this.memory.kempdisc = this.kempdisc;
             this.loadedKempdiscDisks = [null, null, null, null];       // { name, data } per drive
             this.loadedKempdiscDiskFiles = [null, null, null, null];   // the K-DOS directory
+            // DivMMC (core/divmmc.js): esxDOS and an SD card, ports $E3/$E7/$EB.
+            // `divmmcEnabled` is the setting, `_divmmcOn` says it is fitted.
+            // Two SD slots: the DivMMC sees both, the Z-Controller (ports $57/$77)
+            // both or the one it is set to.
+            this.sdCards = [new SdCard(), new SdCard()];
+            this.zcontroller = new ZController(this.sdCards);
+            this.zcontroller.setSlot(parseInt(storageGet('zxm8_zcontroller'), 10) || 0);
+            this.divmmc = new DivMmc(this.sdCards);
+            this.divmmcEnabled = storageGet('zxm8_divmmc') === 'true';
+            this._divmmcOn = false;
+            this.memory.divmmc = this.divmmc;
+            // the opcode under an entry point: no access of the program's, so
+            // nothing that watches the memory hears of it
+            this._readForDivmmc = (addr) => {
+                const m = this.memory, onRead = m.onRead;
+                m.onRead = null;
+                const val = m.read(addr);
+                m.onRead = onRead;
+                return val;
+            };
             this.memory.setTkmem(this.tkmemSize);
             this._beta48Master = 0;       // last write to a port xxxxxx00
             // CPU turbo: the Z80 runs `_turboMul` times faster than the machine
@@ -1712,6 +1735,9 @@ import { Nvram24c16 } from './nvram.js';
             // The station is a separate box with its own power: a Spectrum reset
             // leaves it running, as in FUSE (only switching it on resets it).
             this.memory.fdd3000Active = false;
+            // DivMMC: paged out; the fetch at $0000 pages it in
+            this.divmmc.reset();
+            this.zcontroller.reset();
             // Kempston Disc: its ROM is paged in at reset; K-DOS starts first
             if (this._kempdiscEnabledFlag) {
                 this.kempdisc.reset();
@@ -1758,7 +1784,8 @@ import { Nvram24c16 } from './nvram.js';
             // - Reset WD1772 FDC
             // - Page in +D ROM so boot code at $0000 runs and initializes workspace
             if (this.plusDEnabled && this.memory.hasPlusDRom() &&
-                this.profile.pagingModel !== '+2a' && !this.hcIf1 && !this._fdd3000PagingEnabled) {
+                this.profile.pagingModel !== '+2a' && !this.hcIf1 && !this._fdd3000PagingEnabled &&
+                !this._divmmcOn) {
                 this.plusD.reset();
                 this.memory.plusDActive = true;
             }
@@ -1798,8 +1825,39 @@ import { Nvram24c16 } from './nvram.js';
          * with the HC IF1 on the bus rather than the badge on the case.
          */
         _fdd3000Ok() {
-            return this.fdd3000Enabled && this.fdd3000.hasRoms() &&
+            return !this._divmmcOn && this.fdd3000Enabled && this.fdd3000.hasRoms() &&
                 (this.profile.pagingModel === 'none' || this.profile.pagingModel === '128k');
+        }
+
+        /**
+         * DivMMC: switched on, esxDOS loaded, and a machine whose ROM can be
+         * paged out from the edge connector the usual way. Not on a Scorpion
+         * (its own service ROM and TR-DOS live in the same 16KB), nor beside the
+         * HC IF1, nor on a TC2068: its ROM is not the Spectrum's, so none of
+         * the entry points mean there what esxDOS takes them for.
+         */
+        _divmmcOk() {
+            return this.divmmcEnabled && this.divmmc.hasRom() && !this.hcIf1 &&
+                this.profile.pagingModel !== 'scorpion' && this.profile.pagingModel !== 'hc2000' &&
+                !this.profile.timexAy;
+        }
+
+        // Before every instruction, from updateBetaDiskPaging()
+        updateDivmmcPaging() {
+            // The NMI button waits until esxDOS is out of the way: its $0066 is
+            // for an NMI out of the machine's own ROM or RAM
+            if (this.divmmc.nmiPending && !this.divmmc.active) {
+                this.divmmc.nmiPending = false;
+                this._addCpuT(this.cpu.nmi());
+            }
+            this.divmmc.beforeFetch(this.cpu.pc, this.cpu.instructionCount, this._readForDivmmc);
+        }
+
+        /** The DivMMC's NMI button: esxDOS's file browser. */
+        triggerDivmmcNmi() {
+            if (!this._divmmcOn) return false;
+            this.divmmc.nmiPending = true;
+            return true;
         }
 
         /**
@@ -1812,7 +1870,7 @@ import { Nvram24c16 } from './nvram.js';
          */
         _kempdiscOk() {
             this.kempdisc.setA6(KEMPDISC_A6_ROMS.includes(this.kempdiscRomFile));
-            return this.kempdiscEnabled && this.kempdisc.hasRom() && !this.profile.timex &&
+            return !this._divmmcOn && this.kempdiscEnabled && this.kempdisc.hasRom() && !this.profile.timex &&
                 (this.profile.pagingModel === 'none' ||
                  (KEMPDISC_128_ROMS.includes(this.kempdiscRomFile) && this.profile.pagingModel === '128k'));
         }
@@ -2050,7 +2108,7 @@ import { Nvram24c16 } from './nvram.js';
         // TR-DOS code in RAM reaches the ports through the ROM ($3D2F), which
         // pages it in.
         _isBetaDiskActive() {
-            return this.betaDiskEnabled && !this.memory.beta48On && !this.hcIf1 &&
+            return this.betaDiskEnabled && !this.memory.beta48On && !this.hcIf1 && !this._divmmcOn &&
                 this.memory.trdosActive &&
                 this.betaDisk && this.betaDisk.hasAnyDisk() && this.memory.hasTrdosRom();
         }
@@ -2121,13 +2179,13 @@ import { Nvram24c16 } from './nvram.js';
         _isPlusDActive() {
             // Per FUSE: +D ports always respond when hardware is available
             // (not gated by memory paging state or disk presence)
-            return this.plusDEnabled && this.plusD && this.memory.hasPlusDRom() &&
+            return !this._divmmcOn && this.plusDEnabled && this.plusD && this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1 &&
                 !this._fdd3000PagingEnabled;      // both claim port $EF
         }
 
         _isIF1Active() {
-            return this.if1Enabled && this.microdrive && this.microdrive.hasAnyCartridge() &&
+            return !this._divmmcOn && this.if1Enabled && this.microdrive && this.microdrive.hasAnyCartridge() &&
                 this.memory.hasIF1Rom() && !this.hcIf1;
         }
 
@@ -2407,13 +2465,13 @@ import { Nvram24c16 } from './nvram.js';
         _isDidaktikActive() {
             // Like the +D: the ports answer whenever the hardware is there, not
             // only while its ROM happens to be paged in
-            return this.didaktikEnabled && this.didaktik &&
+            return !this._divmmcOn && this.didaktikEnabled && this.didaktik &&
                 this.memory.hasDidaktikRom() &&
                 this._didaktikMachineOk();
         }
 
         _isDiscipleActive() {
-            return this.discipleEnabled && this.memory.hasDiscipleRom() &&
+            return !this._divmmcOn && this.discipleEnabled && this.memory.hasDiscipleRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1;
         }
 
@@ -2564,11 +2622,15 @@ import { Nvram24c16 } from './nvram.js';
                 const betaDiskActive = this._isBetaDiskActive();
 
 
-                let uscRead = null;
+                let uscRead = null, divRead = null, zcRead = null;
                 if (this._isGmxPort(port)) {
                     result = this._gmxRead(port & 0xFFFF);
+                } else if (this._divmmcOn && (divRead = this.divmmc.portIn(lowByte)) !== null) {
+                    result = divRead;                    // DivMMC: the SD card
                 } else if (this.uscOn && lowByte === 0x77 && (uscRead = this.usc.in(port, this.absTStates())) !== null) {
                     result = uscRead;                    // DMA Ultra Sound Card
+                } else if ((zcRead = this.zcontroller.portIn(lowByte)) !== null) {
+                    result = zcRead;                     // Z-Controller: the SD card
                 } else if (this.gsOn && this.gs.rom && (lowByte & 0xF7) === 0xB3) {
                     // General Sound: $BB status, $B3 data from the GS
                     this.gs.syncTo(this.cpu.tStates);
@@ -2912,8 +2974,14 @@ import { Nvram24c16 } from './nvram.js';
             // Scorpion GMX: #00 (any high byte) and its #xxFD ports
             if (this.profile.gmx && this._gmxWrite(port & 0xFFFF, val)) return;
 
+            // DivMMC: $E3 paging, $E7 card select, $EB SPI
+            if (this._divmmcOn && this.divmmc.portOut(lowByte, val)) return;
+
             // DMA Ultra Sound Card: low byte #77, A11-A8 its chip
             if (this.uscOn && lowByte === 0x77 && this.usc.out(port, val, this.absTStates())) return;
+
+            // Z-Controller: $57 SPI, $77 card select
+            if (this.zcontroller.portOut(lowByte, val)) return;
 
             // CMOS clock: Gluk (Pentagon) and SMUC (Scorpion)
             if (this.rtcEnabled) {
@@ -3449,7 +3517,7 @@ import { Nvram24c16 } from './nvram.js';
                 }
 
                 // Beta Disk automatic ROM paging (Pentagon, or 48K/128K with Beta Disk enabled)
-                if (this._betaDiskPagingEnabled) this.updateBetaDiskPaging();
+                if (this._betaDiskPagingEnabled || this._divmmcOn) this.updateBetaDiskPaging();
                 // Interface 1 ROM auto-paging ($0008/$1708 page in, $0700 page out)
                 if (this._if1PagingEnabled) this.updateIF1Paging();
                 // +D ROM auto-paging ($0008/$003A/$0066/$028E page in, port $E3 bit 6 page out)
@@ -5545,7 +5613,19 @@ import { Nvram24c16 } from './nvram.js';
             // Scorpion) set to a Beta 48 variant, with its ROM loaded. Never on an
             // HC-2000: a Beta 48 claims any port xxxxx111, which takes $07 and $87
             // from the HC IF1, and the two were never fitted together anyway.
-            const beta48 = !this.profile.betaDiskDefault && this.betaDiskEnabled &&
+            // A DivMMC goes alone: it claims $3Dxx from the Beta Disk, $0008 from
+            // everybody, and $E3/$E7/$EB from the +D, the Interface 1 and others.
+            // So it is worked out first, and the rest stand aside for it.
+            const div = this._divmmcOk();
+            if (div !== this._divmmcOn) {
+                this._divmmcOn = div;
+                this.divmmc.reset();
+                const m = this.memory;
+                m.trdosActive = m.if1Active = m.plusDActive = m.discipleActive =
+                    m.opusActive = m.didaktikActive = false;
+            }
+            this.memory.divmmcOn = div;
+            const beta48 = !div && !this.profile.betaDiskDefault && this.betaDiskEnabled &&
                 this.betaVariant !== '128' && this.memory.hasBeta48Rom() && !this.hcIf1;
             if (beta48 !== this.memory.beta48On) {
                 this.memory.beta48On = beta48;
@@ -5560,13 +5640,13 @@ import { Nvram24c16 } from './nvram.js';
             // The other four overlay $0000-$3FFF, which +2A/+3 paging owns.
             // Not beside an HC IF1 either: it pages in at the same $0008 and
             // TR-DOS overlays $0000-$3FFF. Only the Beta 48 was guarded before.
-            this._betaDiskPagingEnabled = !beta48 && !this.hcIf1 &&
+            this._betaDiskPagingEnabled = !div && !beta48 && !this.hcIf1 &&
                 this.memory.hasTrdosRom() &&
                 (this.profile.betaDiskDefault || this.betaDiskEnabled);
             // Interface 1 ROM paging flag: IF1 enabled + ROM loaded + compatible machine
             // IF1 is NOT compatible with +2A/+3 (they have their own extended paging)
             this._if1PagingEnabled = this._isHcIf1Present() || (
-                this.if1Enabled &&
+                !div && this.if1Enabled &&
                 this.memory.hasIF1Rom() &&
                 this.profile.pagingModel !== '+2a' &&
                 !this.hcIf1);
@@ -5589,7 +5669,7 @@ import { Nvram24c16 } from './nvram.js';
                 this.memory.fdd3000Active = false;
                 if (fdd3) this.fdd3000.reset(true);
             }
-            this._plusDPagingEnabled = !fdd3 &&
+            this._plusDPagingEnabled = !fdd3 && !div &&
                 this.plusDEnabled &&
                 this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5597,7 +5677,7 @@ import { Nvram24c16 } from './nvram.js';
             this._disciplePagingEnabled = this._isDiscipleActive();
             // Opus Discovery paging flag: same machine restriction as the +D and
             // IF1 — it overlays $0000-$3FFF, which +2A/+3 paging already owns.
-            this._opusPagingEnabled =
+            this._opusPagingEnabled = !div &&
                 this.opusEnabled &&
                 this.memory.hasOpusRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5612,7 +5692,7 @@ import { Nvram24c16 } from './nvram.js';
             // Real hardware managed it only with the A5 decoder patch (paging
             // becomes `port & 0x8022 == 0x0020`) plus ROM forced to page 1; we do
             // not offer that opt-in. See docs/peripherals.md.
-            this._didaktikPagingEnabled =
+            this._didaktikPagingEnabled = !div &&
                 this.didaktikEnabled &&
                 this.memory.hasDidaktikRom() &&
                 this._didaktikMachineOk();
@@ -5629,6 +5709,10 @@ import { Nvram24c16 } from './nvram.js';
         // when execution moves to RAM (>=4000h)
         // Works on Pentagon (always) and 48K/128K (when Beta Disk enabled in settings)
         updateBetaDiskPaging() {
+            // A DivMMC takes its place at $3Dxx. Every loop that runs the CPU,
+            // the debugger's too, comes through here before each instruction.
+            // An RZX was recorded without one and brings its own port values.
+            if (this._divmmcOn) { if (!this.rzxPlaying) this.updateDivmmcPaging(); return; }
             // Fast path: skip if Beta Disk paging not needed
             if (!this._betaDiskPagingEnabled) return;
 
@@ -8196,6 +8280,7 @@ import { Nvram24c16 } from './nvram.js';
                     this.setMachineType(targetType, true);
                 }
 
+                this.divmmc.pageOut();
                 const result = this.snapshotLoader.loadZ80(data, this.cpu, this.memory);
                 result.machineType = targetType;  // Add machine type to result for ROM reload
                 result.wasRunning = wasRunning;    // Preserve pre-load running state for caller
@@ -8260,6 +8345,7 @@ import { Nvram24c16 } from './nvram.js';
                 }
 
                 // Load SZX
+                this.divmmc.pageOut();
                 const result = SZXLoader.load(data, this.cpu, this.memory, this.ula,
                                               this._restorePeripherals());
                 result.machineType = targetType;  // Add machine type to result for ROM reload
@@ -8325,6 +8411,7 @@ import { Nvram24c16 } from './nvram.js';
             }
 
             try {
+                this.divmmc.pageOut();
                 const result = this.snapshotLoader.loadSNA(data, this.cpu, this.memory);
                 result.machineType = targetType; // Ensure correct type is returned
                 result.wasRunning = wasRunning;  // Preserve pre-load running state for caller
@@ -9222,6 +9309,7 @@ import { Nvram24c16 } from './nvram.js';
                     dataBuffer: bd.dataBuffer ? new Uint8Array(bd.dataBuffer) : null,
                 };
             }
+            if (this._divmmcOn) p.divmmc = this.divmmc.getState();
             p.media = this._snapshotMedia();
             if (this.ula && this.ula.ulaplus) {
                 p.ulaPlus = {
@@ -9262,6 +9350,7 @@ import { Nvram24c16 } from './nvram.js';
                     bd.dataBuffer = x.dataBuffer ? new Uint8Array(x.dataBuffer) : null;
                 };
             }
+            if (this._divmmcOn) p.setDivmmc = (state) => self.divmmc.setState(state);
             p.setMedia = (state) => self._restoreMedia(state);
             if (this.ula && this.ula.ulaplus) {
                 const u = this.ula;
@@ -9354,6 +9443,8 @@ import { Nvram24c16 } from './nvram.js';
             this.memory.opusDisk = this.opus;
             this.memory.fdd3000 = this.fdd3000;
             this.memory.kempdisc = this.kempdisc;
+            this.memory.divmmc = this.divmmc;
+            this.memory.divmmcOn = this._divmmcOn;
             this._applyTimexCartridge();
             this.ula = new ULA(this.memory, type);
             this.cpu = new Z80(this.memory);
@@ -10159,6 +10250,7 @@ import { Nvram24c16 } from './nvram.js';
             if (pc >= SLOT1_START) return '';
             const mem = this.memory;
             if (mem.specialPagingMode) return 'RAM';
+            if (mem.divmmcOn && mem.divmmc.active) return 'DivMMC';
             if (mem.if1Active) return 'IF1';
             if (mem.trdosActive) return 'TRDOS';
             if (mem.isBeta48RomAt && mem.isBeta48RomAt(pc)) return 'TRDOS';

@@ -585,6 +585,30 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **NOT checked here — no ROM.** K-DOS lives in an 8KB ROM that no emulator distribution bundles: MAME is the only emulator supporting the board and ships CRCs rather than images (`kd20` `244816a7`, `kd21` `3a0705eb`, `kd21it` `f8ccdf8a`; the 128A6 one is not in MAME). So everything needing the firmware waits for `roms/kdos21.rom`: Marginal2k reports K-DOS 2.1 booting on a 48K, Myth (K48) and ChaseHQ loading, and R-Type 2019 and K128 ChaseHQ running on a 128A6 board, and reports the DS 80 / SS 40 blanks being byte for byte his own `kempston_dsdd.dsk` / `kempston_sssd.dsk` — none of which is reproducible here. The suites run those sections the moment the ROM and `headless/kdi/` are present.
 - **Not done:** FORMAT from K-DOS itself (Write Track on a DSK), the Kempston Centronics E printer port and joystick on the board, Watford SP-DOS.
 
+## SD cards: DivMMC (esxDOS) and Z-Controller
+
+`core/divmmc.js` (the board), `core/sdcard.js` (the card), `core/fat-image.js` (a card made of files). **Settings → Machines → Disk interfaces**. The DivMMC's ROM is `ESXMMC.BIN` of the esxDOS archive (8KB); it is not shipped here, since esxDOS states no licence. As `roms/esxmmc.bin` it loads by itself.
+
+- **Ports** (low byte only): `$E3` write: bit 7 CONMEM, bit 6 MAPRAM, bits 5-0 the 8KB bank at `$2000` (512KB); `$E7` write: card select, active low, bit 0 the first card, bit 1 the second (esxDOS: `hd0`, `hd1`); `$EB`: SPI data.
+- **Paging.** In after the opcode fetch from `$0000`, `$0008`, `$0038`, `$0066`, `$04C6`, `$0562`, and at once from `$3D00-$3DFF`; out after a fetch from `$1FF8-$1FFF`. `cpu.execute()` runs an instruction whole, so the board pages in before it and answers that one address with the machine's own byte. A reset clears MAPRAM and keeps the RAM.
+- **Machines:** 48K, 128K, +2, +2A, +3, Pentagon, TC2048, TK, Gama. Not Scorpion / GMX, HC-2000 or TC2068.
+- **While it is on every other disk interface is off**, TR-DOS included: they share `$0000-$3FFF`, and esxDOS plays `.TRD` / `.SCL` itself.
+- **NMI** (Settings) opens esxDOS's file browser. It waits while the board is paged in.
+- **The card** is a whole image in memory: `.mmc`, `.img`, `.hdf` (past its RS-IDE header), or a ZIP with one. Up to 1GB it is an SDSC card (byte addresses), above that SDHC. Writes go to the memory copy: **Save** downloads it; closing the page loses it.
+- **Insert…** with ordinary files makes a FAT16 card of them: the esxDOS archive goes to the root and gives the ROM, any other ZIP gets a folder, long names become `NAME~1.EXT`.
+- **Tapes.** With the DivMMC on, the LOAD trap lets the ROM through when no tape is in the emulator, and SAVE is not trapped: `.tapein` and `.tapeout` work off the ROM routines at `$0562` and `$04C6`.
+- **State:** SZX carries the board's registers and the banks in use in a private `M8DM` chunk; the card is not in it. RZX playback ignores the board.
+- **Checked:** esxDOS 0.8.9 boots on 48K, 128K, +3 and Pentagon; `.ls`, `.mkdir`, `.tapein`, the NMI browser; The Sword of Ianna, Mystery City (TAP) and a TRD start off the card. `tests/divmmc-test.html`.
+- **Two slots**, `spectrum.sdCards`, shared by the DivMMC and the Z-Controller. Each has a select line of its own on a card, so they do not disturb each other on different slots.
+- **Z-Controller** (`core/zcontroller.js`, **Settings → Machines → Z-Controller**), the SD card only, on any machine:
+  - `$57`: SPI data. An IN gives the byte of the exchange before it and starts the next, as in Unreal Speccy's `zc.cpp`.
+  - `$77` write: bit 1 low the first card, bit 3 high the second: `$01`, `$0B`, and `$03` for none. The second card is TS-Conf's (`zports.v`: `spi_cs_n <= {~din[4:2], din[1]}`). Bit 0, power, is ignored; an empty slot reads `$FF`. `$77` read: bit 0 = 0 a card is in, bit 1 = 0 it can be written to. Bit 0 follows pico-speccy; Unreal always reads 0.
+  - Low byte only, TR-DOS paged in or not. The Beta Disk stays on.
+  - The original board has one card. The setting is both slots, or one of them on bit 1 alone, as on the MB03+ and eLeMeNt ZX.
+  - With a DMA USC on, `$77` is the USC's: the two do not work together.
+  - It has no ROM: the program brings the driver. Checked with FATALL 0.26 on a Pentagon: it finds the card, opens folders and makes one. No program that uses the second card has been run: they are for TS-Conf, which is not emulated here.
+- **Not done:** long file names on a made card, keeping the card over a page reload, a real-time clock (esxDOS reports RTC.SYS as an error), DivIDE.
+
 ## Didaktik 40/80 (MDOS D40/D80 images)
 
 **Status: emulated.** `core/loaders/disk-didaktik.js` holds both `DidaktikLoader` (the image

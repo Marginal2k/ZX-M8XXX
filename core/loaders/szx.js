@@ -183,6 +183,8 @@ import { getMachineBySzxId } from '../machines.js';
                             dataPos: c[7] | (c[8] << 8),
                             dataBuffer: len ? c.slice(11, 11 + len) : null,
                         });
+                    } else if (chunk.id === 'M8DM' && peripherals.setDivmmc) {
+                        peripherals.setDivmmc(c);
                     } else if (chunk.id === 'M8MP' && peripherals.setMedia && c.length) {
                         try {
                             peripherals.setMedia(JSON.parse(new TextDecoder().decode(c)));
@@ -439,6 +441,9 @@ import { getMachineBySzxId } from '../machines.js';
                 const enc = new TextEncoder().encode(json);
                 chunks.push(this.makeChunk('M8MP', enc));
             }
+
+            // Private: the DivMMC's paging and the RAM banks in use (DivMmc.getState).
+            if (peripherals && peripherals.divmmc) chunks.push(this.makeChunk('M8DM', peripherals.divmmc));
 
             // Private: ULAplus palette and mode (see note above).
             if (peripherals && peripherals.ulaPlus && peripherals.ulaPlus.palette) {

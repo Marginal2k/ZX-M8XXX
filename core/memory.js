@@ -120,6 +120,11 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
             this.opusRam = new Uint8Array(2048);  // 2KB RAM at 0x2000-0x27FF
             this.opusDisk = null;        // OpusDisk instance (register window)
 
+            // DivMMC (core/divmmc.js): esxDOS ROM and 512KB of RAM. The object
+            // is the Spectrum's; `divmmcOn` = fitted, `divmmc.active` = paged in.
+            this.divmmc = null;
+            this.divmmcOn = false;
+
             // Didaktik 80 state. Its ROM is 14KB, not 8KB like the others, and
             // it covers $0000-$37FF with 2KB of RAM above it — so the overlay
             // fills the whole bottom 16KB.
@@ -458,6 +463,13 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
             // Note: addr is pre-masked by caller (z80.js readByte)
             let val;
 
+            // DivMMC: over whatever else is at $0000-$3FFF
+            if (this.divmmcOn && addr < SLOT1_START && this.divmmc.active) {
+                val = this.divmmc.readMemory(addr);
+                if (this.onRead) this.onRead(addr, val);
+                return val;
+            }
+
             // HC IF1 overlay: 16KB ROM with 1KB RAM at $2800/$3800 (mirrored)
             if (this.hcIf1Rom !== null && this._hcIf1Visible(addr)) {
                 val = (addr & 0x2800) === 0x2800 ? this.hcIf1Ram[addr & 0x3FF] : this.hcIf1Rom[addr];
@@ -612,6 +624,11 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
         write(addr, val) {
             // Note: addr and val are pre-masked by caller (z80.js writeByte)
             if (this.onWrite) this.onWrite(addr, val);
+
+            if (this.divmmcOn && addr < SLOT1_START && this.divmmc.active) {
+                this.divmmc.writeMemory(addr, val);
+                return;
+            }
 
             // HC IF1: its RAM takes the write, its ROM swallows it
             if (this.hcIf1Rom !== null && this._hcIf1Visible(addr)) {
@@ -1069,6 +1086,7 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
          * took it for LD-BYTES and returned into the screen.
          */
         basicRomAtZero() {
+            if (this.divmmcOn && this.divmmc.active) return false;
             if (this.specialPagingMode || this.ramInRomMode || this.scorpionRamInRomMode) return false;
             if (this.profile.pagingModel === 'scorpion' && (this.scorpionPort1FFD & 0x02)) return false;
             if (this.profile.gmx && (this.scorpionPort1FFD & 0x04)) return false;

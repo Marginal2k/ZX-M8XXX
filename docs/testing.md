@@ -464,6 +464,12 @@ This section is checked against the bug it exists for: reverting the four escape
 
 **Mutation-tested, 16 of 16 killed**, each by the assert named after the behaviour it broke. One was put in expecting it to survive: moving the noise LFSR's tap, since the suite measures the noise *rate* and not its sequence. It was killed anyway — x^18+x^12+x is not a maximal-length polynomial, so the register degenerates and the rate collapses with it. The rate assert catches a moved tap by accident; **the sequence is still unpinned**, and that is worth knowing rather than counting as cover.
 
+## `tests/divmmc-test.html`
+
+**The DivMMC, its SD card and the FAT16 card maker.** The card is driven byte by byte as a host does (identification, single and multiple reads and writes, bad addresses, the CSD's capacity); the board by its fetch hook (each entry point, `$1FF8`, CONMEM, MAPRAM, state, two cards); the Z-Controller reads and writes one card while the DivMMC uses the other; a made card is read back by an independent FAT16 reader. Then a machine with a ROM of the suite's own, and esxDOS itself: boot on four machines, `.ls`, `.tapein`, `.mkdir`, the NMI browser. The esxDOS part skips without `headless/divmmc/esxdos089.zip`.
+
+One assert is there because esxDOS hung on it: it lets go of chip select between CMD55 and ACMD41, and the card must remember the CMD55.
+
 ## `tests/kempdisc-test.html`
 
 **The Kempston Disc Interface and the K-DOS file system.** 34 asserts, none of which needs a ROM — which is the whole point of how this suite ended up shaped the way it is.

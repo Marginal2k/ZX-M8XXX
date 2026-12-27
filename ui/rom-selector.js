@@ -324,6 +324,8 @@ export function initRomSelector({ getSpectrum, getShowMessage, labelManager, get
         for (const f of ['fdd3stavi.rom', 'fdd3timex.rom', 'fdd3000-boot.rom', 'kdos21.rom', 'kdos20.rom', 'kdos21it.rom', 'kdos21-128a6.rom', 'kdos21-a6j.rom', 'kdos21-a1j.rom']) {
             if (!seen.has(f)) romPaths.push({ path: 'roms/' + f, file: f });
         }
+        // DivMMC: esxDOS
+        if (!seen.has('esxmmc.bin')) romPaths.push({ path: 'roms/esxmmc.bin', file: 'esxmmc.bin' });
         // HC IF1 ROM (HC-2000's built-in disk interface, 16KB)
         if (!seen.has('hc-if1.rom')) {
             romPaths.push({ path: 'roms/hc-if1.rom', file: 'hc-if1.rom' });
