@@ -13,6 +13,7 @@
  */
 
 import { OligerLoader } from './disk-oliger.js';
+import { LarkenLoader } from './disk-larken.js';
 import { AercoLoader } from './disk-aerco.js';
 
 export const RAW512_TRACK = 10 * 512;
@@ -20,6 +21,7 @@ const MAX_TRACKS = 84;                      // as far as an 80-track drive's hea
 
 export const RAW512_SYSTEMS = [
     { id: 'oliger', name: 'Oliger (JLO SAFE)', detect: (data) => OligerLoader.geometry(data) },
+    { id: 'larken', name: 'Larken (LKDOS)', detect: (data) => LarkenLoader.geometry(data) },
     { id: 'aerco', name: 'Aerco FD-68', detect: (data) => AercoLoader.geometry(data) },
 ];
 

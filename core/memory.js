@@ -88,7 +88,7 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
             // the ROM read is rom[plane * 4 + bank] (0 on every other machine)
             this.romPlane = 0;
             this.inspecting = false;   // peek(): a read without side effects
-            this.oligerOn = false;     // Oliger's board B may be over $0000-$3FFF
+            this.tsDisk = null;        // Oliger or Larken: its ROM and RAM may be over $0000-$3FFF
             // RAM page at $8000 (2 everywhere; the Scorpion GMX picks it with #78FD)
             this.slot2Page = 2;
             // Scorpion GMX: #DFFD bits 0-2 (RAM page bits 4-6) and #78FD
@@ -471,9 +471,9 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
                 return val;
             }
 
-            // Oliger board B: SAFE's ROM and RAM; a data read may page it out
-            if (this.oligerOn && addr < SLOT1_START && this.oliger.active) {
-                val = this.oliger.readMemory(addr);
+            // Oliger, Larken: the DOS's ROM and RAM; a data read may page it out
+            if (this.tsDisk !== null && addr < SLOT1_START && this.tsDisk.active) {
+                val = this.tsDisk.readMemory(addr);
                 if (this.onRead) this.onRead(addr, val);
                 return val;
             }
@@ -638,8 +638,8 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
                 return;
             }
 
-            if (this.oligerOn && addr < SLOT1_START && this.oliger.active) {
-                this.oliger.writeMemory(addr, val);
+            if (this.tsDisk !== null && addr < SLOT1_START && this.tsDisk.active) {
+                this.tsDisk.writeMemory(addr, val);
                 return;
             }
 

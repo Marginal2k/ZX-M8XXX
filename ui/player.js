@@ -477,7 +477,7 @@ export async function create(container, opts = {}) {
             startPlusD();
         } else if (result.diskInserted && result.diskType === 'opd' && spectrum.opusEnabled) {
             startOpus();
-        } else if (result.diskInserted && ['mgt', 'opd', 'mdr', 'd80', 'kdi', 'hc', 'oliger', 'aerco'].includes(result.diskType)) {
+        } else if (result.diskInserted && ['mgt', 'opd', 'mdr', 'd80', 'kdi', 'hc', 'oliger', 'larken', 'aerco'].includes(result.diskType)) {
             start();
         } else if (result.diskInserted) {
             const canBoot = spectrum.profile.betaDiskDefault ||

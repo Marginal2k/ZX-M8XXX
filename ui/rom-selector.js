@@ -1,6 +1,7 @@
 // rom-selector.js — ROM selector modal, auto-load, validation, drag & drop (extracted from index.html)
 
 import { applyRoms } from '../core/rom-loader.js';
+import { prepareLarkenRom } from '../core/larken.js';
 
 export function initRomSelector({ getSpectrum, getShowMessage, labelManager, getMachineProfile, MACHINE_PROFILES, getDisplayAPI, getUpdateBetaDiskStatus, getUpdatePlusDStatus, getUpdateIF1Status, getRefreshIfaceStatuses, getUpdateRomFileNames, getUpdateDriveSelector }) {
     // Every disk interface's status line at once. This used to be three
@@ -321,7 +322,7 @@ export function initRomSelector({ getSpectrum, getShowMessage, labelManager, get
             romPaths.push({ path: 'roms/didaktik.rom', file: 'didaktik.rom' });
         }
         // Timex FDD 3000: interface ROMs and the station's boot ROM
-        for (const f of ['fdd3stavi.rom', 'fdd3timex.rom', 'fdd3000-boot.rom', 'kdos21.rom', 'kdos20.rom', 'kdos21it.rom', 'kdos21-128a6.rom', 'kdos21-a6j.rom', 'kdos21-a1j.rom', 'jlo-safe265.rom', 'aerco-fd68.rom']) {
+        for (const f of ['fdd3stavi.rom', 'fdd3timex.rom', 'fdd3000-boot.rom', 'kdos21.rom', 'kdos20.rom', 'kdos21it.rom', 'kdos21-128a6.rom', 'kdos21-a6j.rom', 'kdos21-a1j.rom', 'jlo-safe265.rom', 'larken-l3.rom', 'aerco-fd68.rom']) {
             if (!seen.has(f)) romPaths.push({ path: 'roms/' + f, file: f });
         }
         // DivMMC: esxDOS
@@ -498,6 +499,12 @@ export function initRomSelector({ getSpectrum, getShowMessage, labelManager, get
         } else if (name.includes('pentagon')) {
             await loadRomFile(data, 'pentagon');
             showMessage('Pentagon ROM loaded');
+        } else if (name.includes('larken') || name.includes('lkdos')) {
+            try { prepareLarkenRom(data); }
+            catch (err) { showMessage(`${file.name}: ${err.message}`, 'error'); return; }
+            romData['larken-l3.rom'] = data;
+            updateRomStatus();
+            showMessage('LKDOS ROM loaded');
         } else if (name.includes('aerco') && data.byteLength === 8192) {
             romData['aerco-fd68.rom'] = data;
             updateRomStatus();

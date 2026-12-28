@@ -478,6 +478,12 @@ Writing has units of its own: several sectors in one command, a first byte that 
 
 With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT /`, `LOAD /"prog"`, and 6000 bytes of `CODE` compared one by one, on a 42 x 2 and an 80 x 1 disk. It counts SAFE's read commands against its Force Interrupts: **SAFE retries quietly**, so a timing fault shows there and nowhere on the screen (a sector end one byte too early did). `SAVE /`, `ERASE /`, `MOVE /` (a file, and a whole disk) and `FORMAT /` are checked on the image's bytes, the saved `.img` is loaded again, and SAFE's own blank disk is compared with the Blank button's. Everything is written to copies in memory. Real disks from `headless/oliger/disk/` are skipped when absent.
 
+## `tests/larken-test.html`
+
+**The Larken disk system.** Without files: both orders of the ROM and the refusal of an LKDOS for another board, the cartridge's paging over every fetch address, the ports, and the catalogue and geometry on disks made in the suite. The controller's timing is `oliger-test`'s.
+
+With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`, `LOAD` of a program and of 6000 bytes of code compared one by one, on a 42 x 2, an 80 x 1 and a 40 x 1 disk with its empty side, `GOTO 1`, `CAT` with no disk, `SAVE` and `ERASE` checked on the image's bytes and by loading back, and a write-protected `SAVE`. Everything is written to copies in memory. It counts read commands, since **LKDOS retries quietly**. Loading code takes four for two blocks: the catalogue, the first block twice, the second. Real disks, the `AUTOSTART` menu, L3F and O3 come from `headless/larken/` and are skipped when absent.
+
 ## `tests/aerco-test.html`
 
 **The Aerco FD-68.** The units need no files: our loader's bytes against its source assembled on the spot, `Wd1797` (side by command bit, Not Ready, one DRQ edge a byte, 1024-byte sectors), the board's decoding and latch, and both kinds of disk made in the suite.
