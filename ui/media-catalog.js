@@ -41,8 +41,8 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
     // the disk is still there) — so without this a TR-DOS disk loaded on
     // Pentagon went on showing as drive A after switching to +3, where the
     // machine cannot read it and its own drive A is something else entirely.
-    const CONTROLLER_SYSTEM = { fdc: 'dsk', beta: 'trd', plusd: 'mgt', if1: 'mdr', opus: 'opd', didaktik: 'd80', kdi: 'kdi' };
-    const SYSTEM_LABEL = { dsk: '3DOS', hc: 'HC', trd: 'TRD', mgt: 'MGT', mdr: 'MDR', opd: 'OPD', d80: 'D80', kdi: 'KDI' };
+    const CONTROLLER_SYSTEM = { fdc: 'dsk', beta: 'trd', plusd: 'mgt', if1: 'mdr', opus: 'opd', didaktik: 'd80', kdi: 'kdi', oliger: 'oliger' };
+    const SYSTEM_LABEL = { dsk: '3DOS', hc: 'HC', trd: 'TRD', mgt: 'MGT', mdr: 'MDR', opd: 'OPD', d80: 'D80', kdi: 'KDI', oliger: 'SAFE' };
 
     function activeSystemIds() {
         const systems = getAvailableDiskSystems && getAvailableDiskSystems();
@@ -243,7 +243,8 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         const hasOpus = driveIndex < 2 && spectrum.loadedOpusDisks && spectrum.loadedOpusDisks[driveIndex];
         const hasD80 = driveIndex < 2 && spectrum.loadedDidaktikDisks && spectrum.loadedDidaktikDisks[driveIndex];
         const hasKdi = driveIndex < 4 && spectrum.loadedKempdiscDisks && spectrum.loadedKempdiscDisks[driveIndex];
-        return !!(hasFDC || hasBeta || hasPlusD || hasIF1 || hasOpus || hasD80 || hasKdi);
+        const hasOliger = driveIndex < 4 && spectrum.loadedOligerDisks && spectrum.loadedOligerDisks[driveIndex];
+        return !!(hasOliger || hasFDC || hasBeta || hasPlusD || hasIF1 || hasOpus || hasD80 || hasKdi);
     }
 
     // MGT file type names for catalog display
@@ -259,14 +260,15 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         const isMGT = sys === 'mgt';
         const isOPD = sys === 'opd';
         const isKDI = sys === 'kdi';
-        const isD80 = sys === 'd80' || isKDI;
+        const isOliger = sys === 'oliger';
+        const isD80 = sys === 'd80' || isKDI || isOliger;
         // With two disk systems on the machine "A:" is ambiguous — the +3's
         // drive A and TR-DOS drive A are different drives. Name the system,
         // matching the drive tab above.
         const ids = activeSystemIds();
         const sysId = isDSK ? ((ids && ids.includes('hc')) ? 'hc' : 'dsk') : (sys || 'trd');
         const driveLetter = ((ids && ids.length > 1) ? SYSTEM_LABEL[sysId] + ':' : '') +
-            String.fromCharCode(65 + driveIndex);
+            (isOliger ? driveIndex : String.fromCharCode(65 + driveIndex));
         const hasFiles = files && files.length > 0;
 
         // Header row with disk info
@@ -275,7 +277,7 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         let headerText = '';
         if (isMGT || isOPD || isD80) {
             headerText = '\u{1F4BE} ' + driveLetter + ': ' +
-                ((media && media.name) || (isKDI ? 'KDI' : isD80 ? 'D80' : isOPD ? 'OPD' : 'MGT'));
+                ((media && media.name) || (isOliger ? 'SAFE' : isKDI ? 'KDI' : isD80 ? 'D80' : isOPD ? 'OPD' : 'MGT'));
             if (hasFiles) headerText += ' \u2014 ' + files.length + ' files';
         } else if (isDSK) {
             if (hasFiles) {
@@ -315,19 +317,19 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
                     // MDOS marks the type with one character: P BASIC, B Code
                     const typeName = (f.typeName || '?').padEnd(7, ' ');
                     const size = String(f.length).padStart(6, ' ');
-                    const startHex = f.startAddr ? hex16(f.startAddr) : '    ';
-                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + 'h ' + size + 'b';
+                    const startHex = f.startAddr ? hex16(f.startAddr) + 'h' : '     ';
+                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + ' ' + size + 'b';
                 } else if (isOPD) {
                     // OPDLoader already resolves the type name off the file header
                     const typeName = (f.typeName || '?').padEnd(7, ' ');
                     const size = String(f.length).padStart(5, ' ');
-                    const startHex = f.startAddr ? hex16(f.startAddr) : '    ';
-                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + 'h ' + size + 'b';
+                    const startHex = f.startAddr ? hex16(f.startAddr) + 'h' : '     ';
+                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + ' ' + size + 'b';
                 } else if (isMGT) {
                     const typeName = (MGT_TYPE_NAMES[f.type] || '?').padEnd(7, ' ');
                     const size = String(f.length).padStart(5, ' ');
-                    const startHex = f.startAddress !== undefined ? hex16(f.startAddress) : '    ';
-                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + 'h ' + size + 'b';
+                    const startHex = f.startAddress !== undefined ? hex16(f.startAddress) + 'h' : '     ';
+                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + ' ' + size + 'b';
                 } else if (isDSK) {
                     const ext = (f.ext || '').padEnd(3, ' ');
                     const size = String(f.size).padStart(6, ' ');
@@ -336,14 +338,15 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
                     const startHex = hex16(f.start);
                     const size = String(f.length).padStart(5, ' ');
                     const secs = String(f.sectors).padStart(3, ' ');
-                    row.textContent = num + '  ' + name + '.' + f.ext + '  ' + startHex + 'h ' + size + 'b ' + secs + 's';
+                    row.textContent = num + '  ' + name + '.' + f.ext + '  ' + startHex + ' ' + size + 'b ' + secs + 's';
                     const isBoot = f.name.trim().toLowerCase() === 'boot';
                     if (isBoot) {
                         row.style.color = 'var(--cyan)';
                         row.title = 'Boot file (auto-run on TR-DOS startup)';
                     }
                 }
-                if (openInExplorer && media && media.data) {
+                // the Explorer does not read SAFE disks yet
+                if (openInExplorer && media && media.data && !isOliger) {
                     row.style.cursor = 'pointer';
                     row.addEventListener('dblclick', () => {
                         const ext = isD80 ? 'd80' : isOPD ? 'opd' : isMGT ? 'mgt' : isDSK ? 'dsk' : 'trd';
@@ -420,6 +423,9 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         const kdiMedia = showKdi && spectrum.loadedKempdiscDisks ? spectrum.loadedKempdiscDisks[driveIndex] : null;
         const kdiFiles = showKdi && spectrum.loadedKempdiscDiskFiles ? spectrum.loadedKempdiscDiskFiles[driveIndex] : null;
         const hasKdiContent = kdiMedia || (kdiFiles && kdiFiles.length > 0);
+        const showOliger = (!controller || controller === 'oliger') && driveIndex < 4 && controllerActive('oliger', ids);
+        const oligerMedia = showOliger && spectrum.loadedOligerDisks ? spectrum.loadedOligerDisks[driveIndex] : null;
+        const oligerFiles = showOliger && spectrum.loadedOligerDiskFiles ? spectrum.loadedOligerDiskFiles[driveIndex] : null;
         const fdcMedia = showFdc ? spectrum.loadedFDCDisks[driveIndex] : null;
         const betaMedia = showBeta ? spectrum.loadedBetaDisks[driveIndex] : null;
         const plusDMedia = showPlusD && spectrum.loadedPlusDDisks ? spectrum.loadedPlusDDisks[driveIndex] : null;
@@ -433,7 +439,7 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         const hasPlusDContent = plusDMedia || (plusDFiles && plusDFiles.length > 0);
         const hasIF1Content = if1Media || (if1Files && if1Files.length > 0);
 
-        if (!hasFdcContent && !hasBetaContent && !hasPlusDContent && !hasIF1Content && !hasOpusContent && !hasD80Content && !hasKdiContent) {
+        if (!hasFdcContent && !hasBetaContent && !hasPlusDContent && !hasIF1Content && !hasOpusContent && !hasD80Content && !hasKdiContent && !oligerMedia) {
             let anyDisk = false;
             for (let i = 0; i < 4; i++) {
                 if (hasDiskInDrive(i)) { anyDisk = true; break; }
@@ -460,6 +466,9 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         }
         if (hasKdiContent) {
             buildDiskCatalogSection(driveIndex, false, kdiMedia, kdiFiles, 'kdi');
+        }
+        if (oligerMedia) {
+            buildDiskCatalogSection(driveIndex, false, oligerMedia, oligerFiles, 'oliger');
         }
         if (hasIF1Content) {
             buildIF1CatalogSection(driveIndex, if1Media, if1Files);
@@ -541,7 +550,11 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
         if (controllerActive('kdi', ids)) for (let i = 0; i < 4; i++) {
             if (spectrum.loadedKempdiscDisks && spectrum.loadedKempdiscDisks[i]) kdiDrives.push(i);
         }
-        const activeControllers = (fdcDrives.length > 0 ? 1 : 0) + (betaDrives.length > 0 ? 1 : 0) + (plusDDrives.length > 0 ? 1 : 0) + (if1Drives.length > 0 ? 1 : 0) + (opusDrives.length > 0 ? 1 : 0) + (d80Drives.length > 0 ? 1 : 0) + (kdiDrives.length > 0 ? 1 : 0);
+        const oligerDrives = [];
+        if (controllerActive('oliger', ids)) for (let i = 0; i < 4; i++) {
+            if (spectrum.loadedOligerDisks && spectrum.loadedOligerDisks[i]) oligerDrives.push(i);
+        }
+        const activeControllers = (fdcDrives.length > 0 ? 1 : 0) + (betaDrives.length > 0 ? 1 : 0) + (plusDDrives.length > 0 ? 1 : 0) + (if1Drives.length > 0 ? 1 : 0) + (opusDrives.length > 0 ? 1 : 0) + (d80Drives.length > 0 ? 1 : 0) + (kdiDrives.length > 0 ? 1 : 0) + (oligerDrives.length > 0 ? 1 : 0);
         // Prefix the tab with its system whenever "A:" could mean two things —
         // either because two controllers hold a disk, or because the machine
         // has two disk systems and only one of them happens to be occupied
@@ -582,6 +595,7 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
             const letter = String.fromCharCode(65 + drv);
             tabs.push({ drive: drv, controller: 'kdi', label: multiController ? SYSTEM_LABEL.kdi + ':' + letter : letter + ':' });
         }
+        for (const drv of oligerDrives) tabs.push({ drive: drv, controller: 'oliger', label: drv + ':' });
         if (if1Drives.length > 0) {
             for (const drv of if1Drives) {
                 const num = drv + 1;  // Microdrives are 1-based

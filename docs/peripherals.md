@@ -600,6 +600,20 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **NOT checked here — no ROM.** K-DOS lives in an 8KB ROM that no emulator distribution bundles: MAME is the only emulator supporting the board and ships CRCs rather than images (`kd20` `244816a7`, `kd21` `3a0705eb`, `kd21it` `f8ccdf8a`; the 128A6 one is not in MAME). So everything needing the firmware waits for `roms/kdos21.rom`: Marginal2k reports K-DOS 2.1 booting on a 48K, Myth (K48) and ChaseHQ loading, and R-Type 2019 and K128 ChaseHQ running on a 128A6 board, and reports the DS 80 / SS 40 blanks being byte for byte his own `kempston_dsdd.dsk` / `kempston_sssd.dsk` — none of which is reproducible here. The suites run those sections the moment the ROM and `headless/kdi/` are present.
 - **Not done:** FORMAT from K-DOS itself (Write Track on a DSK), the Kempston Centronics E printer port and joystick on the board, Watford SP-DOS.
 
+## Oliger 2068 disk interface (JLO SAFE)
+
+`core/oliger.js`, `core/wd1770.js`, `core/loaders/disk-oliger.js`, after the SAFE 2.65 source and manual. **Settings → Machines → Disk interfaces → Oliger**; TC2068 only. Disks are **read only** for now.
+
+- **ROM:** `roms/jlo-safe265.rom`, 8KB: `SAFESRC.BIN` of the author's `safe265.zip`. Not shipped here.
+- **Board B:** ROM at `$0000-$1FFF`, 8KB RAM at `$2000-$3FFF`, over HOME, DOCK and EXROM alike. In at reset (SAFE starts first) and at an instruction fetch from `$0008-$000F` or `$0068-$006F`; out at a data read or write of those addresses (SAFE: `LD A,($0008)`). A debugger's look (`Memory.peek`) does not switch it.
+- **Board A:** WD1770 on `$8F` / `$9F` / `$AF` / `$BF` (command, track, sector, data). `$B7` out: bits 0-3 drives 0-3, a mask (SAFE's `MOVE` steps two at once), bit 6 density (0 = MFM), bit 7 side. INTRQ and DRQ are not connected.
+- **Why its own controller model.** SAFE reads a track with one multi-sector command, takes the last byte, then waits for the sector register to move on **while BUSY is still set**, and only then sends Force Interrupt. The instant models (+D, FDD 3000) drop BUSY there, which SAFE takes for an error. `Wd1770` runs on the rotation clock: spin-up, step times, a byte every 1/6250 of a revolution whether taken or not, two CRC bytes before the sector register moves, Record Not Found after five revolutions, and no index pulses with no disk (so `CAT /` on an empty drive waits, and BREAK ends it). The other interfaces keep their models.
+- **The other disk interfaces are off meanwhile**, since board B covers their ROMs.
+- **Disks:** `.img`, 10 x 512-byte sectors numbered 1-10, both sides of a track in turn. The catalogue is the first 5K; its header gives the sides, because 409600 bytes is 40 x 2 as well as 80 x 1. A single-sided disk dumped together with its empty second side is recognised by where its files' data is (a case known from OligerRead.py of TS-2068-Disk-Imaging-Tools). Version 1 disks (no catalogue) go in with a geometry guessed from the size; not checked, for want of one.
+- **`.img` is also +D, Didaktik, Larken and Aerco.** `core/loaders/disk-raw512.js` asks each system's own catalogue (`RAW512_SYSTEMS`, one entry a system). The interface that is on takes the file; an Oliger disk with it off is refused with a message; anything else goes to the +D as before.
+- **Commands:** `CAT /`, `LOAD /"name"`, with `CODE` for bytes and `ABS` for a saved machine state, `LET /D=n` for the drive. States of Spectrum programs need a Spectrum ROM in the machine, as on the real one.
+- **Not done:** writing (`SAVE /`, `ERASE /`, `FORMAT /`, `MOVE /`), the NMI button, SAFE disks in the Explorer, save states with the interface's RAM. `tests/oliger-test.html`.
+
 ## SD cards: DivMMC (esxDOS) and Z-Controller
 
 `core/divmmc.js` (the board), `core/sdcard.js` (the card), `core/fat-image.js` (a card made of files). The interfaces are in **Settings → Machines → Disk interfaces**, the cards in **Settings → Drive**. The DivMMC's ROM is `ESXMMC.BIN` of the esxDOS archive (8KB); it is not shipped here, since esxDOS states no licence. As `roms/esxmmc.bin` it loads by itself.

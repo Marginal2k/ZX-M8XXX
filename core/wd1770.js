@@ -1,0 +1,341 @@
+/**
+ * ZX-M8XXX - WD1770 / WD1772 floppy controller, timed by the disk's rotation
+ * @license GPL-3.0-or-later
+ *
+ * For interfaces that leave INTRQ and DRQ unconnected and only poll the chip
+ * (JLO SAFE here, core/oliger.js). Their ROMs lean on what the chip does in
+ * TIME: SAFE reads a track with one multi-sector command, waits until the
+ * sector register moves past the last sector while BUSY is still set, and only
+ * then stops the chip. A controller that finishes a command at once drops BUSY
+ * there, and the ROM calls it an error. The +D, Opus, Didaktik and Kempston
+ * Disc keep their own models (disk-mgt.js, fdd3000.js).
+ *
+ * After the WD177x-00 datasheet:
+ *   - a byte passes every 1/6250 of a revolution, taken or not; one not taken
+ *     in time is replaced by the next and sets Lost Data (bit 2);
+ *   - spin-up is 6 revolutions if the motor was off and h (bit 3) is 0; the
+ *     motor stops 10 revolutions after the last command;
+ *   - a missing sector is Record Not Found after 5 revolutions, BUSY until then;
+ *   - revolutions are counted by index pulses, so with no disk in the drive a
+ *     command that counts them never ends (Force Interrupt ends it);
+ *   - Force Interrupt during a command clears BUSY and leaves the other bits;
+ *     with none running, the status becomes a Type I one.
+ *
+ * Disks are write-protected: Write Sector and Write Track end at once with
+ * status bit 6, as on the chip.
+ */
+
+import { byteTStates, indexActive, REVOLUTION_MS } from './loaders/disk-rotation.js';
+import { TRACK_BYTES_MFM } from './loaders/mfm-track.js';
+
+const BUSY = 0x01, DRQ = 0x02, INDEX = 0x02, LOST = 0x04, TRACK0 = 0x04,
+    RNF = 0x10, SPUN_UP = 0x20, PROTECTED = 0x40, MOTOR = 0x80;
+
+const SPIN_UP_REVS = 6, RNF_REVS = 5, MOTOR_OFF_REVS = 10;
+const SETTLE_MS = 30;                       // the E flag, and V before it verifies
+const STEP_MS = { 1770: [6, 12, 20, 30], 1772: [6, 12, 2, 3] };
+
+// Within a sector's share of the track: its ID field, and its first data byte
+const ID_AT = 16, DATA_AT = 60;
+
+/** CRC-16-CCITT of an ID field, over the three A1 marks and the FE too */
+function idCrc(bytes) {
+    let crc = 0xFFFF;
+    for (const b of [0xA1, 0xA1, 0xA1, 0xFE, ...bytes]) {
+        crc ^= b << 8;
+        for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xFFFF;
+    }
+    return crc;
+}
+
+/**
+ * A disk is anything with `tracks`, `sides`, `sectorsPerTrack`, `firstSector`,
+ * `bytesPerSector`, `skew` and `readSector(track, side, sector)` (null: no such
+ * sector). See RawDisk in core/loaders/disk-raw512.js.
+ */
+export class Wd1770 {
+    constructor({ drives = 4, chip = 1770 } = {}) {
+        this.drives = Array.from({ length: drives }, () => ({ disk: null, name: null, head: 0 }));
+        this.stepMs = STEP_MS[chip];
+        this._now = () => 0;
+        this._rev = () => 698880;
+        this.reset();
+    }
+
+    /** T-states that only grow, and the length of a revolution in them */
+    setRotationClock(now, revolution) { this._now = now; this._rev = revolution; }
+
+    reset() {
+        this.track = 0; this.sector = 1; this.data = 0;
+        this.selected = 0;              // a mask: a board may select several at once
+        this.side = 0;
+        this.density = true;            // MFM; there is no FM disk to read
+        this.motor = false;
+        this._bits = 0;                 // status bits latched by the command
+        this._type1 = true;             // which meaning the status has
+        this._spunUp = false;
+        this._in = 1;                   // the last step's direction
+        this._due = Infinity; this._then = null;
+        this._idleSince = this._now();
+    }
+
+    insertDisk(i, disk, name = null) { this.drives[i].disk = disk; this.drives[i].name = name; }
+    ejectDisk(i) { this.insertDisk(i, null); }
+
+    select(mask, side, density = true) {
+        this._run();
+        this.selected = mask; this.side = side; this.density = density;
+    }
+
+    get busy() { return (this._bits & BUSY) !== 0; }
+
+    // ---- registers: 0 status / command, 1 track, 2 sector, 3 data ----
+
+    read(reg) {
+        this._run();
+        switch (reg & 3) {
+            case 0: return this._status();
+            case 1: return this.track;
+            case 2: return this.sector;
+        }
+        if (!this._type1) this._bits &= ~DRQ;
+        return this.data;
+    }
+
+    write(reg, val) {
+        this._run();
+        switch (reg & 3) {
+            case 0: this._command(val); break;
+            case 1: if (!this.busy) this.track = val; break;
+            case 2: if (!this.busy) this.sector = val; break;
+            case 3: this.data = val; break;
+        }
+    }
+
+    _status() {
+        let s = this._bits | (this.motor ? MOTOR : 0);
+        if (this._type1) {
+            const drives = this._selectedDrives();
+            if (this._spunUp) s |= SPUN_UP;
+            if (drives.some(d => d.head === 0)) s |= TRACK0;
+            if (drives.some(d => d.disk)) {
+                s |= PROTECTED;
+                if (this.motor && indexActive(this._now(), this._rev())) s |= INDEX;
+            }
+        }
+        return s;
+    }
+
+    _selectedDrives() { return this.drives.filter((d, i) => this.selected & (1 << i)); }
+
+    /** The drive a transfer reads: the lowest selected one with a disk */
+    _source() { return this._selectedDrives().find(d => d.disk) || null; }
+
+    // ---- time ----
+
+    _ms(n) { return this._rev() * n / REVOLUTION_MS; }
+
+    _at(t, fn) { this._due = t; this._then = fn; }
+
+    /** Do everything that has come due since the last access */
+    _run() {
+        const now = this._now();
+        while (this._due <= now) {
+            const t = this._due, fn = this._then;
+            this._due = Infinity; this._then = null;
+            fn(t);
+        }
+        if (this.motor && !this.busy && now - this._idleSince >= MOTOR_OFF_REVS * this._rev()) {
+            this.motor = false; this._spunUp = false;
+        }
+    }
+
+    /** After `n` index pulses; an empty drive gives none */
+    _afterRevs(t, n, fn) {
+        this._at(t + this._rev(), (t2) => {
+            const left = this._source() ? n - 1 : n;
+            if (left > 0) this._afterRevs(t2, left, fn); else fn(t2);
+        });
+    }
+
+    _finish(t, bits = 0) {
+        this._bits = (this._bits | bits) & ~BUSY;
+        this._idleSince = t;
+    }
+
+    // ---- commands ----
+
+    _command(cmd) {
+        const now = this._now();
+        if ((cmd & 0xF0) === 0xD0) {
+            this._due = Infinity; this._then = null;
+            if (this.busy) this._bits &= ~BUSY;
+            else { this._type1 = true; this._bits = 0; }
+            this._idleSince = now;
+            return;
+        }
+        if (this.busy) return;
+        this._bits = BUSY;
+        this._type1 = !(cmd & 0x80);
+        const spinUp = !this.motor && !(cmd & 0x08);
+        this.motor = true;
+        const go = (t) => {
+            this._spunUp = true;
+            if (this._type1) this._typeI(cmd, t);
+            else if (cmd & 0x04) this._at(t + this._ms(SETTLE_MS), (t2) => this._transfer(cmd, t2));
+            else this._transfer(cmd, t);
+        };
+        if (spinUp) { this._spunUp = false; this._afterRevs(now, SPIN_UP_REVS, go); }
+        else go(now);
+    }
+
+    _typeI(cmd, t) {
+        const step = this._ms(this.stepMs[cmd & 3]);
+        const move = (dir) => {
+            this._in = dir;
+            for (const d of this._selectedDrives()) d.head = Math.max(0, Math.min(255, d.head + dir));
+        };
+        const kind = cmd >> 5;
+        if (kind === 0) {
+            const restore = !(cmd & 0x10);
+            if (restore) { this.track = 0xFF; this.data = 0; }
+            const next = (t1) => {
+                const home = this._selectedDrives().some(d => d.head === 0);
+                if (restore && home) this.track = 0;
+                if (this.track === this.data) { this._verify(cmd, t1); return; }
+                const dir = this.data > this.track ? 1 : -1;
+                this.track = (this.track + dir) & 0xFF;
+                if (dir > 0 || !home) move(dir);
+                this._at(t1 + step, next);
+            };
+            next(t);
+            return;
+        }
+        const dir = kind === 1 ? this._in : kind === 2 ? 1 : -1;
+        if (cmd & 0x10) this.track = (this.track + dir) & 0xFF;
+        move(dir);
+        this._at(t + step, (t1) => this._verify(cmd, t1));
+    }
+
+    _verify(cmd, t) {
+        if (!(cmd & 0x04)) { this._finish(t); return; }
+        this._at(t + this._ms(SETTLE_MS), (t1) => {
+            const id = this._nextId(t1);
+            if (id && id.track === this.track) this._at(id.end, (t2) => this._finish(t2));
+            else this._afterRevs(t1, RNF_REVS, (t2) => this._finish(t2, RNF));
+        });
+    }
+
+    _transfer(cmd, t) {
+        switch (cmd & 0xF0) {
+            case 0x80: case 0x90: this._readSector(!!(cmd & 0x10), t); return;
+            case 0xC0: this._readAddress(t); return;
+            case 0xE0: this._readTrack(t); return;
+            default: this._finish(t, this._source() ? PROTECTED : 0);      // the writes
+        }
+    }
+
+    // ---- the track under the head ----
+
+    /** What the head can read: { drive, disk }, or null */
+    _track() {
+        const drive = this._source();
+        return drive && this.density && drive.head < drive.disk.tracks && this.side < drive.disk.sides
+            ? { drive, disk: drive.disk } : null;
+    }
+
+    /** The sector number at each place round the track */
+    _sectorAt(disk, head, slot) {
+        const n = disk.sectorsPerTrack;
+        return (((slot - disk.skew * head) % n) + n) % n + disk.firstSector;
+    }
+
+    /** When byte `offset` of place `slot` next passes the head, after `t` */
+    _whenAt(disk, slot, offset, t) {
+        const rev = this._rev();
+        const at = (slot * TRACK_BYTES_MFM / disk.sectorsPerTrack + offset) * byteTStates(rev);
+        return Math.ceil((t - at) / rev) * rev + at;
+    }
+
+    /** The next ID field to come round */
+    _nextId(t) {
+        const under = this._track();
+        if (!under) return null;
+        const { disk, drive } = under;
+        let best = null;
+        for (let slot = 0; slot < disk.sectorsPerTrack; slot++) {
+            const sector = this._sectorAt(disk, drive.head, slot);
+            if (!disk.readSector(drive.head, this.side, sector)) continue;
+            const start = this._whenAt(disk, slot, ID_AT, t);
+            if (!best || start < best.start) best = { start, sector };
+        }
+        if (!best) return null;
+        return { ...best, track: drive.head, side: this.side, end: best.start + 6 * byteTStates(this._rev()),
+            size: Math.log2(disk.bytesPerSector / 128) };
+    }
+
+    /**
+     * Hand `bytes` over as they pass; `done` comes `tail` bytes after the last.
+     * A sector's tail is its CRC: a ROM that has just taken the last byte has
+     * that long to read the sector register before it moves on.
+     */
+    _stream(bytes, start, tail, done) {
+        const byteT = byteTStates(this._rev());
+        const next = (i) => this._at(start + (i < bytes.length ? i + 1 : i + tail) * byteT, (t) => {
+            if (i === bytes.length) { done(t); return; }
+            if (this._bits & DRQ) this._bits |= LOST;
+            this.data = bytes[i];
+            this._bits |= DRQ;
+            next(i + 1);
+        });
+        next(0);
+    }
+
+    _readSector(multi, t) {
+        const under = this._track();
+        const { disk, drive } = under || {};
+        const bytes = under && this.track === drive.head && disk.readSector(drive.head, this.side, this.sector);
+        if (!bytes) { this._afterRevs(t, RNF_REVS, (t1) => this._finish(t1, RNF)); return; }
+        let slot = 0;
+        while (this._sectorAt(disk, drive.head, slot) !== this.sector) slot++;
+        this._stream(bytes, this._whenAt(disk, slot, DATA_AT, t), 2, (t1) => {
+            if (!multi) { this._finish(t1); return; }
+            this.sector = (this.sector + 1) & 0xFF;
+            this._readSector(true, t1);
+        });
+    }
+
+    _readAddress(t) {
+        const id = this._nextId(t);
+        if (!id) { this._afterRevs(t, RNF_REVS, (t1) => this._finish(t1, RNF)); return; }
+        const field = [id.track, id.side, id.sector, id.size];
+        const crc = idCrc(field);
+        this._stream([...field, crc >> 8, crc & 0xFF], id.start, 0, (t1) => {
+            this.sector = id.track;             // the chip leaves the track there
+            this._finish(t1);
+        });
+    }
+
+    /** A revolution from the index: gaps, marks, IDs and data (its CRC left as gap) */
+    _readTrack(t) {
+        const raw = new Uint8Array(TRACK_BYTES_MFM).fill(0x4E);
+        const under = this._track();
+        if (under) {
+            const { disk, drive } = under;
+            const size = Math.log2(disk.bytesPerSector / 128);
+            for (let slot = 0; slot < disk.sectorsPerTrack; slot++) {
+                const sector = this._sectorAt(disk, drive.head, slot);
+                const bytes = disk.readSector(drive.head, this.side, sector);
+                if (!bytes) continue;
+                const base = Math.floor(slot * TRACK_BYTES_MFM / disk.sectorsPerTrack);
+                const id = [drive.head, this.side, sector, size], crc = idCrc(id);
+                raw.set([0xA1, 0xA1, 0xA1, 0xFE, ...id, crc >> 8, crc & 0xFF], base + ID_AT - 4);
+                raw.set([0xA1, 0xA1, 0xA1, 0xFB], base + DATA_AT - 4);
+                raw.set(bytes, base + DATA_AT);
+            }
+        }
+        if (!this._source()) { this._afterRevs(t, 1, (t1) => this._readTrack(t1)); return; }
+        const rev = this._rev();
+        this._stream(raw, Math.floor(t / rev) * rev + rev, 0, (t1) => this._finish(t1));
+    }
+}

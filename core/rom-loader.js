@@ -5,6 +5,7 @@
 // plain { 'file.rom': ArrayBuffer } cache owned by the caller.
 
 import { getMachineProfile } from './machines.js';
+import { OLIGER_ROM_FILE } from './oliger.js';
 import { storageGet } from './utils.js';
 
 // Page the ROMs for `machineType` from romData into `spec`. Returns false when
@@ -60,6 +61,11 @@ export function applyRoms(spec, machineType, romData) {
         const kd = romData[spec.kempdiscRomFile];
         try { if (kd) spec.kempdisc.loadRom(new Uint8Array(kd)); }
         catch (e) { console.warn('[Kempston Disc] ' + e.message); }
+    }
+    // Oliger 2068: JLO SAFE
+    if (spec.oliger && spec.oligerEnabled && romData[OLIGER_ROM_FILE]) {
+        try { spec.oliger.loadRom(new Uint8Array(romData[OLIGER_ROM_FILE])); }
+        catch (e) { console.warn('[Oliger] ' + e.message); }
     }
     // DivMMC: esxDOS, under the name it has in its own archive
     if (spec.divmmc && spec.divmmcEnabled && romData['esxmmc.bin']) {
@@ -139,6 +145,7 @@ export async function fetchRoms(spec, machineType, romData, base = 'roms/') {
     if (spec.didaktikEnabled) wanted.push('didaktik.rom');
     if (spec.fdd3000Enabled) wanted.push(spec.fdd3000RomFile, 'fdd3000-boot.rom');
     if (spec.kempdiscEnabled) wanted.push(spec.kempdiscRomFile);
+    if (spec.oligerEnabled) wanted.push(OLIGER_ROM_FILE);
     if (spec.divmmcEnabled) wanted.push('esxmmc.bin');
     if (profile.pagingModel === 'hc2000') wanted.push('hc-if1.rom');   // built-in HC IF1
     await Promise.all(wanted.map(maybe));

@@ -54,6 +54,8 @@ export function initInputSettings({
     const chkKempdisc = document.getElementById('chkKempdisc');
     const selKempdiscRom = document.getElementById('selKempdiscRom');
     const kempdiscStatus = document.getElementById('kempdiscStatus');
+    const chkOliger = document.getElementById('chkOliger');
+    const oligerStatus = document.getElementById('oligerStatus');
     const beta48Status = document.getElementById('beta48Status');
     const btnBetaMagic = document.getElementById('btnBetaMagic');
     const chkPlusD = document.getElementById('chkPlusD');
@@ -79,7 +81,8 @@ export function initInputSettings({
         if1:      { rom: 'if1.rom',      span: 'if1RomName' },
         opus:     { rom: 'opus.rom',     span: 'opusRomName' },
         didaktik: { rom: 'didaktik.rom', span: 'didaktikRomName' },
-        hcIf1:    { rom: 'hc-if1.rom',   span: 'hcIf1RomName' }
+        hcIf1:    { rom: 'hc-if1.rom',   span: 'hcIf1RomName' },
+        oliger:   { rom: 'jlo-safe265.rom', span: 'oligerRomName' }
     };
     // A ROM loaded by hand keeps the name of the file the user picked; one that
     // came from roms/ shows its canonical name, exactly as the machine rows do.
@@ -442,6 +445,7 @@ export function initInputSettings({
         updateIfaceRomName('betaDisk');
         updateBeta48Status();
         updateFdd3000Status();
+        updateOligerStatus();
         const spectrum = getSpectrum();
         if (spectrum.profile.betaDiskDefault) {
             betaDiskStatus.textContent = '(always on for ' + spectrum.profile.name + ')';
@@ -1213,6 +1217,63 @@ export function initInputSettings({
         });
         updateKempdiscStatus();
     }
+
+    // ---- Oliger 2068 disk interface (core/oliger.js) ----
+    function updateOligerStatus() {
+        const sp = getSpectrum();
+        chkOliger.checked = !!sp.oligerEnabled;
+        updateIfaceRomName('oliger');
+        oligerStatus.textContent = !sp.profile.timexAy ? 'TC2068 only'
+            : !romData['jlo-safe265.rom'] ? '(jlo-safe265.rom required)'
+            : sp._oligerOn ? 'the other disk interfaces are off meanwhile' : '';
+    }
+
+    async function applyOliger() {
+        const sp = getSpectrum();
+        if (sp.oligerEnabled) {
+            await fetchRomIfMissing('jlo-safe265.rom');
+            const rom = romData['jlo-safe265.rom'];
+            try { if (rom) sp.oliger.loadRom(new Uint8Array(rom)); }
+            catch (err) { showMessage(err.message, 'error'); }
+        }
+        const was = sp._oligerOn;
+        sp.updateBetaDiskPagingFlag();
+        updateOligerStatus();
+        notifyDiskSystems();
+        // on another machine the switch only says what a TC2068 will have
+        if (sp._oligerOn || was) sp.reset();
+    }
+
+    chkOliger.addEventListener('change', async () => {
+        const sp = getSpectrum();
+        sp.oligerEnabled = chkOliger.checked;
+        storageSet('zxm8_oliger', chkOliger.checked);
+        await applyOliger();
+        if (chkOliger.checked && !sp._oligerOn) {
+            showMessage('Oliger: ' + oligerStatus.textContent, 'error');
+        } else {
+            showMessage(chkOliger.checked ? 'Oliger disk interface on (machine reset)' : 'Oliger disk interface off');
+        }
+    });
+
+    document.getElementById('btnLoadOligerRom').addEventListener('click', () => {
+        document.getElementById('romOligerInput').click();
+    });
+
+    document.getElementById('romOligerInput').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        const data = await file.arrayBuffer();
+        if (data.byteLength !== 8192) {
+            showMessage('JLO SAFE ROM must be 8KB, got ' + data.byteLength + ' bytes', 'error');
+            return;
+        }
+        romData['jlo-safe265.rom'] = data;
+        setIfaceRomName('oliger', file.name);
+        await applyOliger();
+        showMessage('JLO SAFE ROM loaded');
+    });
 
     chkDidaktik.addEventListener('change', () => {
         const spectrum = getSpectrum();
