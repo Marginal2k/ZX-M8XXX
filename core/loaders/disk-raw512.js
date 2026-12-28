@@ -13,12 +13,14 @@
  */
 
 import { OligerLoader } from './disk-oliger.js';
+import { LarkenLoader } from './disk-larken.js';
 
 export const RAW512_TRACK = 10 * 512;
 const MAX_TRACKS = 84;                      // as far as an 80-track drive's head goes
 
 export const RAW512_SYSTEMS = [
     { id: 'oliger', name: 'Oliger (JLO SAFE)', detect: (data) => OligerLoader.geometry(data) },
+    { id: 'larken', name: 'Larken (LKDOS)', detect: (data) => LarkenLoader.geometry(data) },
 ];
 
 /** The system whose catalogue is on the disk: { id, name, geometry }, or null */
@@ -30,8 +32,8 @@ export function detectRaw512(data) {
     return null;
 }
 
-/** An .img the Explorer takes for a disk: a +D's by its size, else one with a catalogue known here */
-export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || !!detectRaw512(data);
+/** An .img the Explorer opens as a disk: a +D's by its size, or a JLO SAFE one. Not LKDOS yet */
+export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || (detectRaw512(data) || {}).id === 'oliger';
 
 /**
  * Tracks and sides from the size alone, for a disk with no catalogue to ask:

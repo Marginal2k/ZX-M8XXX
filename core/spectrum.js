@@ -76,6 +76,8 @@ import { HcDiskLoader } from './loaders/disk-hc.js';
 import { Fdd3000 } from './fdd3000.js';
 import { Oliger, OLIGER_SKEW } from './oliger.js';
 import { OligerLoader } from './loaders/disk-oliger.js';
+import { Larken } from './larken.js';
+import { LarkenLoader } from './loaders/disk-larken.js';
 import { RawDisk, detectRaw512, guessRaw512Geometry } from './loaders/disk-raw512.js';
 import { KempstonDisc, KEMPDISC_A6_ROMS, KEMPDISC_128_ROMS } from './kempdisc.js';
 import { KdosLoader } from './loaders/disk-kdos.js';
@@ -168,9 +170,19 @@ import { Nvram24c16 } from './nvram.js';
             this.oligerEnabled = storageGet('zxm8_oliger') === 'true';
             this._oligerOn = false;
             this.oliger.isDataRead = () => this._inCpuExecution && !this.cpu.isFetching;
-            this.memory.oliger = this.oliger;
             this.loadedOligerDisks = [null, null, null, null];         // { name, data } per drive
             this.loadedOligerDiskFiles = [null, null, null, null];     // the SAFE catalogue
+            // Larken (core/larken.js): the LKDOS cartridge, a WD1770 on
+            // $10-$17 and a latch on $08-$0F. TC2068.
+            this.larken = new Larken();
+            this.larkenEnabled = storageGet('zxm8_larken') === 'true';
+            this._larkenOn = false;
+            this.larken.isDataRead = this.oliger.isDataRead;
+            this.loadedLarkenDisks = [null, null, null, null];         // { name, data } per drive
+            this.loadedLarkenDiskFiles = [null, null, null, null];     // the LKDOS catalogue
+            // Whichever of the two is on, or null: they page alike, and every
+            // other disk interface stands aside for them
+            this._tsDisk = null;
             // DivMMC (core/divmmc.js): esxDOS and an SD card, ports $E3/$E7/$EB.
             // `divmmcEnabled` is the setting, `_divmmcOn` says it is fitted.
             // `divmmcSdOnly` leaves esxDOS out, as having no ROM does: the ports
@@ -1786,8 +1798,8 @@ import { Nvram24c16 } from './nvram.js';
                 this.kempdisc.reset();
                 this.memory.kempdiscActive = true;
             }
-            // Oliger: board B is in after a reset, and SAFE starts first
-            if (this._oligerOn) this.oliger.reset(true);
+            // Oliger, Larken: paged in after a reset, so SAFE or LKDOS starts first
+            if (this._tsDisk) this._tsDisk.reset(true);
             this._beta48Master = 0;
             this.memory.beta48WindowOff = false;
 
@@ -1830,7 +1842,7 @@ import { Nvram24c16 } from './nvram.js';
             // - Page in +D ROM so boot code at $0000 runs and initializes workspace
             if (this.plusDEnabled && this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1 && !this._fdd3000PagingEnabled &&
-                !this._divmmcOn && !this._oligerOn) {
+                !this._divmmcOn && !this._tsDisk) {
                 this.plusD.reset();
                 this.memory.plusDActive = true;
             }
@@ -1870,7 +1882,7 @@ import { Nvram24c16 } from './nvram.js';
          * with the HC IF1 on the bus rather than the badge on the case.
          */
         _fdd3000Ok() {
-            return !this._divmmcOn && !this._oligerOn && this.fdd3000Enabled && this.fdd3000.hasRoms() &&
+            return !this._divmmcOn && !this._tsDisk && this.fdd3000Enabled && this.fdd3000.hasRoms() &&
                 (this.profile.pagingModel === 'none' || this.profile.pagingModel === '128k');
         }
 
@@ -1930,6 +1942,11 @@ import { Nvram24c16 } from './nvram.js';
          */
         _oligerOk() {
             return this.oligerEnabled && this.oliger.hasRom() && !!this.profile.timexAy;
+        }
+
+        /** Larken: the same conditions, and an Oliger that is on goes first */
+        _larkenOk() {
+            return this.larkenEnabled && this.larken.hasRom() && !!this.profile.timexAy && !this._oligerOk();
         }
 
         /**
@@ -2236,13 +2253,13 @@ import { Nvram24c16 } from './nvram.js';
         _isPlusDActive() {
             // Per FUSE: +D ports always respond when hardware is available
             // (not gated by memory paging state or disk presence)
-            return !this._divmmcOn && !this._oligerOn && this.plusDEnabled && this.plusD && this.memory.hasPlusDRom() &&
+            return !this._divmmcOn && !this._tsDisk && this.plusDEnabled && this.plusD && this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1 &&
                 !this._fdd3000PagingEnabled;      // both claim port $EF
         }
 
         _isIF1Active() {
-            return !this._divmmcOn && !this._oligerOn && this.if1Enabled && this.microdrive && this.microdrive.hasAnyCartridge() &&
+            return !this._divmmcOn && !this._tsDisk && this.if1Enabled && this.microdrive && this.microdrive.hasAnyCartridge() &&
                 this.memory.hasIF1Rom() && !this.hcIf1;
         }
 
@@ -2566,7 +2583,7 @@ import { Nvram24c16 } from './nvram.js';
         }
 
         _isDiscipleActive() {
-            return !this._divmmcRom && !this._oligerOn && this.discipleEnabled && this.memory.hasDiscipleRom() &&
+            return !this._divmmcRom && !this._tsDisk && this.discipleEnabled && this.memory.hasDiscipleRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1;
         }
 
@@ -2720,8 +2737,8 @@ import { Nvram24c16 } from './nvram.js';
                 let uscRead = null, divRead = null, zcRead = null;
                 if (this._isGmxPort(port)) {
                     result = this._gmxRead(port & 0xFFFF);
-                } else if (this._oligerOn && this.oliger.isFdcPort(lowByte)) {
-                    result = this.oliger.portIn(lowByte);     // Oliger: WD1770
+                } else if (this._tsDisk && this._tsDisk.isFdcPort(lowByte)) {
+                    result = this._tsDisk.portIn(lowByte);    // Oliger, Larken: WD1770
                 } else if (this._divmmcOn && (divRead = this.divmmc.portIn(lowByte)) !== null) {
                     result = divRead;                    // DivMMC: the SD card
                 } else if (this.uscOn && lowByte === 0x77 && (uscRead = this.usc.in(port, this.absTStates())) !== null) {
@@ -3296,7 +3313,7 @@ import { Nvram24c16 } from './nvram.js';
                 this.fdd3000.portOut(val);              // FDD 3000: Spectrum -> station
                 return;
             }
-            if (this._oligerOn && this.oliger.portOut(lowByte, val)) return;
+            if (this._tsDisk && this._tsDisk.portOut(lowByte, val)) return;
             // Kempston Disc: WD1770, drive select $DF, ROM in $FD / out $D7
             if (this._kempdiscEnabledFlag && this.kempdisc.portOut(port & 0xFFFF, val)) {
                 this.memory.kempdiscActive = this.kempdisc.active;
@@ -3621,7 +3638,7 @@ import { Nvram24c16 } from './nvram.js';
                 }
 
                 // Beta Disk automatic ROM paging (Pentagon, or 48K/128K with Beta Disk enabled)
-                if (this._betaDiskPagingEnabled || this._divmmcOn || this._oligerOn) this.updateBetaDiskPaging();
+                if (this._betaDiskPagingEnabled || this._divmmcOn || this._tsDisk) this.updateBetaDiskPaging();
                 // Interface 1 ROM auto-paging ($0008/$1708 page in, $0700 page out)
                 if (this._if1PagingEnabled) this.updateIF1Paging();
                 // +D ROM auto-paging ($0008/$003A/$0066/$028E page in, port $E3 bit 6 page out)
@@ -5705,7 +5722,7 @@ import { Nvram24c16 } from './nvram.js';
         _wireDiskRotation() {
             const now = () => this.diskClockNow();
             const rev = () => revolutionTStates(this.timing.tstatesPerFrame);
-            for (const ctrl of [this.betaDisk, this.plusD, this.opus, this.didaktik, this.oliger.fdc]) {
+            for (const ctrl of [this.betaDisk, this.plusD, this.opus, this.didaktik, this.oliger.fdc, this.larken.fdc]) {
                 if (ctrl && typeof ctrl.setRotationClock === 'function') {
                     ctrl.setRotationClock(now, rev);
                 }
@@ -5715,15 +5732,17 @@ import { Nvram24c16 } from './nvram.js';
         // Beta Disk automatic ROM paging
         // Update cached flag for Beta Disk paging (call when conditions change)
         updateBetaDiskPagingFlag() {
-            const oliger = this._oligerOk();
-            if (oliger !== this._oligerOn) {
-                this._oligerOn = oliger;
-                this.oliger.reset();
+            this._oligerOn = this._oligerOk();
+            this._larkenOn = this._larkenOk();
+            const tsDisk = this._oligerOn ? this.oliger : this._larkenOn ? this.larken : null;
+            if (tsDisk !== this._tsDisk) {
+                this._tsDisk = tsDisk;
+                if (tsDisk) tsDisk.reset();
                 const m = this.memory;
                 m.trdosActive = m.if1Active = m.plusDActive = m.discipleActive =
                     m.opusActive = m.didaktikActive = false;
             }
-            this.memory.oligerOn = oliger;
+            this.memory.tsDisk = tsDisk;
             // Beta 48: an add-on Beta Disk (not the built-in one of a Pentagon or
             // Scorpion) set to a Beta 48 variant, with its ROM loaded. Never on an
             // HC-2000: a Beta 48 claims any port xxxxx111, which takes $07 and $87
@@ -5745,7 +5764,7 @@ import { Nvram24c16 } from './nvram.js';
                     m.opusActive = m.didaktikActive = false;
             }
             this.memory.divmmcOn = div;
-            const beta48 = !div && !oliger && !this.profile.betaDiskDefault && this.betaDiskEnabled &&
+            const beta48 = !div && !tsDisk && !this.profile.betaDiskDefault && this.betaDiskEnabled &&
                 this.betaVariant !== '128' && this.memory.hasBeta48Rom() && !this.hcIf1;
             if (beta48 !== this.memory.beta48On) {
                 this.memory.beta48On = beta48;
@@ -5760,13 +5779,13 @@ import { Nvram24c16 } from './nvram.js';
             // The other four overlay $0000-$3FFF, which +2A/+3 paging owns.
             // Not beside an HC IF1 either: it pages in at the same $0008 and
             // TR-DOS overlays $0000-$3FFF. Only the Beta 48 was guarded before.
-            this._betaDiskPagingEnabled = !divRom && !oliger && !beta48 && !this.hcIf1 &&
+            this._betaDiskPagingEnabled = !divRom && !tsDisk && !beta48 && !this.hcIf1 &&
                 this.memory.hasTrdosRom() &&
                 (this.profile.betaDiskDefault || this.betaDiskEnabled);
             // Interface 1 ROM paging flag: IF1 enabled + ROM loaded + compatible machine
             // IF1 is NOT compatible with +2A/+3 (they have their own extended paging)
             this._if1PagingEnabled = this._isHcIf1Present() || (
-                !div && !oliger && this.if1Enabled &&
+                !div && !tsDisk && this.if1Enabled &&
                 this.memory.hasIF1Rom() &&
                 this.profile.pagingModel !== '+2a' &&
                 !this.hcIf1);
@@ -5789,7 +5808,7 @@ import { Nvram24c16 } from './nvram.js';
                 this.memory.fdd3000Active = false;
                 if (fdd3) this.fdd3000.reset(true);
             }
-            this._plusDPagingEnabled = !fdd3 && !div && !oliger &&
+            this._plusDPagingEnabled = !fdd3 && !div && !tsDisk &&
                 this.plusDEnabled &&
                 this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5797,7 +5816,7 @@ import { Nvram24c16 } from './nvram.js';
             this._disciplePagingEnabled = this._isDiscipleActive();
             // Opus Discovery paging flag: same machine restriction as the +D and
             // IF1 — it overlays $0000-$3FFF, which +2A/+3 paging already owns.
-            this._opusPagingEnabled = !divRom && !oliger &&
+            this._opusPagingEnabled = !divRom && !tsDisk &&
                 this.opusEnabled &&
                 this.memory.hasOpusRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5812,7 +5831,7 @@ import { Nvram24c16 } from './nvram.js';
             // Real hardware managed it only with the A5 decoder patch (paging
             // becomes `port & 0x8022 == 0x0020`) plus ROM forced to page 1; we do
             // not offer that opt-in. See docs/peripherals.md.
-            this._didaktikPagingEnabled = !divRom && !oliger &&
+            this._didaktikPagingEnabled = !divRom && !tsDisk &&
                 this.didaktikEnabled &&
                 this.memory.hasDidaktikRom() &&
                 this._didaktikMachineOk();
@@ -5829,12 +5848,12 @@ import { Nvram24c16 } from './nvram.js';
         // when execution moves to RAM (>=4000h)
         // Works on Pentagon (always) and 48K/128K (when Beta Disk enabled in settings)
         updateBetaDiskPaging() {
-            if (this._oligerOn) {
-                if (this.oliger.nmiPending && !this.oliger.active) {
+            if (this._tsDisk) {
+                if (this.oliger.nmiPending && this._oligerOn && !this.oliger.active) {
                     this.oliger.nmiPending = false;
                     this._addCpuT(this.cpu.nmi());
                 }
-                this.oliger.beforeFetch(this.cpu.pc);
+                this._tsDisk.beforeFetch(this.cpu.pc);
                 return;
             }
             // A DivMMC takes its place at $3Dxx. Every loop that runs the CPU,
@@ -7908,9 +7927,9 @@ import { Nvram24c16 } from './nvram.js';
             const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
             const found = detectRaw512(bytes);
             const isImg = /\.img$/i.test(fileName || '');
-            if (this._oligerOn && (isImg || (found && found.id === 'oliger'))) {
-                return this.loadOligerImage(bytes, fileName, driveIndex);
-            }
+            const isFor = (id) => found ? found.id === id : isImg;
+            if (this._oligerOn && isFor('oliger')) return this.loadOligerImage(bytes, fileName, driveIndex);
+            if (this._larkenOn && isFor('larken')) return this.loadLarkenImage(bytes, fileName, driveIndex);
             if (found) {
                 throw new Error(`${fileName || 'This disk'} is a disk of the ${found.name} interface. ` +
                     'It needs a TC2068 with that interface on (Settings \u2192 Machines \u2192 Disk interfaces)');
@@ -7930,25 +7949,40 @@ import { Nvram24c16 } from './nvram.js';
 
         /** An Oliger disk into one of its four drives */
         loadOligerImage(data, fileName, driveIndex = 0) {
+            return this._insertRaw512(data, fileName, driveIndex, {
+                board: this.oliger, loader: OligerLoader, skew: OLIGER_SKEW, diskType: 'oliger',
+                disks: this.loadedOligerDisks, lists: this.loadedOligerDiskFiles
+            });
+        }
+
+        /** An LKDOS disk into one of the Larken's four drives */
+        loadLarkenImage(data, fileName, driveIndex = 0) {
+            return this._insertRaw512(data, fileName, driveIndex, {
+                board: this.larken, loader: LarkenLoader, skew: 0, diskType: 'larken',
+                disks: this.loadedLarkenDisks, lists: this.loadedLarkenDiskFiles
+            });
+        }
+
+        _insertRaw512(data, fileName, driveIndex, { board, loader, skew, diskType, disks, lists }) {
             const bytes = new Uint8Array(data);
-            const geometry = OligerLoader.geometry(bytes) || guessRaw512Geometry(bytes.length);
+            const geometry = loader.geometry(bytes) || guessRaw512Geometry(bytes.length);
             if (!geometry) throw new Error(`${fileName}: ${bytes.length} bytes is not a disk of 10 x 512-byte sectors`);
             const drive = driveIndex & 3;
-            const files = OligerLoader.listFiles(bytes);
-            const disk = new RawDisk(bytes, { ...geometry, skew: OLIGER_SKEW });
-            this.oliger.fdc.insertDisk(drive, disk, fileName);
-            // The disk as it is now, not as it went in. SAFE may have formatted
+            const files = loader.listFiles(bytes);
+            const disk = new RawDisk(bytes, { ...geometry, skew });
+            board.fdc.insertDisk(drive, disk, fileName);
+            // The disk as it is now, not as it went in. The DOS may have formatted
             // one side of two: then only that one is the disk
-            this.loadedOligerDisks[drive] = {
+            disks[drive] = {
                 name: fileName,
                 get data() {
-                    const now = OligerLoader.geometry(disk.data);
+                    const now = loader.geometry(disk.data);
                     return disk.image(now && now.sides < disk.sides ? 1 : undefined);
                 },
             };
-            this.loadedOligerDiskFiles[drive] = files;
+            lists[drive] = files;
             return {
-                diskInserted: true, diskType: 'oliger', diskName: fileName,
+                diskInserted: true, diskType, diskName: fileName,
                 fileCount: files.length, _driveIndex: drive, needsMachineSwitch: false
             };
         }
@@ -8917,17 +8951,20 @@ import { Nvram24c16 } from './nvram.js';
                 }
             }
 
-            // --- Oliger: four drives, 0-3 --------------------------------
-            this.oliger.fdc.drives.forEach(({ disk }, i) => {
-                const entry = this.loadedOligerDisks[i];
-                if (!entry || !disk) return;
-                add({
-                    id: `oliger${i}`, group: 'Oliger', label: `Oliger ${i}`,
-                    name: entry.name, filename: base(entry.name, 'disk') + '.img', ext: 'img',
-                    modified: disk.modified, note: '',
-                    getData: () => entry.data,
+            // --- Oliger, Larken: four drives each, 0-3 -------------------
+            for (const [id, group, board, disks] of [['oliger', 'Oliger', this.oliger, this.loadedOligerDisks],
+                ['larken', 'Larken', this.larken, this.loadedLarkenDisks]]) {
+                board.fdc.drives.forEach(({ disk }, i) => {
+                    const entry = disks[i];
+                    if (!entry || !disk) return;
+                    add({
+                        id: `${id}${i}`, group, label: `${group} ${i}`,
+                        name: entry.name, filename: base(entry.name, 'disk') + '.img', ext: 'img',
+                        modified: disk.modified, note: '',
+                        getData: () => entry.data,
+                    });
                 });
-            });
+            }
 
             // --- Microdrive: eight cartridges ----------------------------
             for (let i = 0; i < 8; i++) {
@@ -9650,7 +9687,7 @@ import { Nvram24c16 } from './nvram.js';
             this.memory.opusDisk = this.opus;
             this.memory.fdd3000 = this.fdd3000;
             this.memory.kempdisc = this.kempdisc;
-            this.memory.oliger = this.oliger;
+            this.memory.tsDisk = this._tsDisk;
             this.memory.divmmc = this.divmmc;
             this.memory.divmmcOn = this._divmmcOn;
             this._applyTimexCartridge();
