@@ -2374,8 +2374,9 @@ import { Nvram24c16 } from './nvram.js';
         }
 
         // Is it ROM the Spectrum has at `addr`? A NeoGS answers reads only then
+        // (nor beside esxDOS; a DivMMC for its SD cards alone is in nobody's way)
         _neoRomPaged(addr) {
-            return !this.memory.divmmcOn && !this.memory.specialPagingMode && this.memory.isRomAt(addr);
+            return !this._divmmcRom && !this.divmmc.active && !this.memory.specialPagingMode && this.memory.isRomAt(addr);
         }
 
         // Is the next instruction the NeoGS's, run through its DMA? The ROM is

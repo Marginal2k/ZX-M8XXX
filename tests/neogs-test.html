@@ -306,6 +306,11 @@
             };
             const ran = await across();
             assert(ran[0] === 0x5A && ran[1] === 0x10604, "the card's code runs through the ROM's tape addresses, no trap", ran.map(hex).join(' '));
+            const div = [sp.divmmcEnabled, sp.divmmcSdOnly];
+            sp.divmmcEnabled = sp.divmmcSdOnly = true; sp.updateBetaDiskPagingFlag();
+            const beside = await across();
+            assert(sp._divmmcOn && beside[0] === 0x5A && beside[1] === 0x10604, 'a DivMMC for its SD cards alone does not stop the DMA', beside.map(hex).join(' '));
+            [sp.divmmcEnabled, sp.divmmcSdOnly] = div; sp.updateBetaDiskPagingFlag();
             sp._neoCode = () => false;
             const trapped = await across();
             delete sp._neoCode;
