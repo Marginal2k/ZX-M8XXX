@@ -13,12 +13,14 @@
  */
 
 import { OligerLoader } from './disk-oliger.js';
+import { LarkenLoader } from './disk-larken.js';
 
 export const RAW512_TRACK = 10 * 512;
 const MAX_TRACKS = 84;                      // as far as an 80-track drive's head goes
 
 export const RAW512_SYSTEMS = [
     { id: 'oliger', name: 'Oliger (JLO SAFE)', detect: (data) => OligerLoader.geometry(data) },
+    { id: 'larken', name: 'Larken (LKDOS)', detect: (data) => LarkenLoader.geometry(data) },
 ];
 
 /** The system whose catalogue is on the disk: { id, name, geometry }, or null */

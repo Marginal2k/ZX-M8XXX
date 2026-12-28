@@ -1,5 +1,6 @@
 // input-settings.js — Input & Mouse Settings (extracted from index.html)
 import { storageGet, storageSet } from '../core/utils.js';
+import { prepareLarkenRom } from '../core/larken.js';
 import { MODIFIER_KEY_OPTIONS, DEFAULT_CAPS_SHIFT_OPTION, DEFAULT_SYMBOL_SHIFT_OPTION } from '../core/ula.js';
 
 import { initDivmmcUI } from './divmmc-ui.js';
@@ -56,6 +57,8 @@ export function initInputSettings({
     const kempdiscStatus = document.getElementById('kempdiscStatus');
     const chkOliger = document.getElementById('chkOliger');
     const oligerStatus = document.getElementById('oligerStatus');
+    const chkLarken = document.getElementById('chkLarken');
+    const larkenStatus = document.getElementById('larkenStatus');
     const beta48Status = document.getElementById('beta48Status');
     const btnBetaMagic = document.getElementById('btnBetaMagic');
     const chkPlusD = document.getElementById('chkPlusD');
@@ -82,7 +85,8 @@ export function initInputSettings({
         opus:     { rom: 'opus.rom',     span: 'opusRomName' },
         didaktik: { rom: 'didaktik.rom', span: 'didaktikRomName' },
         hcIf1:    { rom: 'hc-if1.rom',   span: 'hcIf1RomName' },
-        oliger:   { rom: 'jlo-safe265.rom', span: 'oligerRomName' }
+        oliger:   { rom: 'jlo-safe265.rom', span: 'oligerRomName' },
+        larken:   { rom: 'larken-l3.rom', span: 'larkenRomName' }
     };
     // A ROM loaded by hand keeps the name of the file the user picked; one that
     // came from roms/ shows its canonical name, exactly as the machine rows do.
@@ -446,6 +450,7 @@ export function initInputSettings({
         updateBeta48Status();
         updateFdd3000Status();
         updateOligerStatus();
+        updateLarkenStatus();
         const spectrum = getSpectrum();
         if (spectrum.profile.betaDiskDefault) {
             betaDiskStatus.textContent = '(always on for ' + spectrum.profile.name + ')';
@@ -1239,6 +1244,7 @@ export function initInputSettings({
         const was = sp._oligerOn;
         sp.updateBetaDiskPagingFlag();
         updateOligerStatus();
+        updateLarkenStatus();
         notifyDiskSystems();
         // on another machine the switch only says what a TC2068 will have
         if (sp._oligerOn || was) sp.reset();
@@ -1273,6 +1279,62 @@ export function initInputSettings({
         setIfaceRomName('oliger', file.name);
         await applyOliger();
         showMessage('JLO SAFE ROM loaded');
+    });
+
+    // ---- Larken disk system, LKDOS (core/larken.js) ----
+    function updateLarkenStatus() {
+        const sp = getSpectrum();
+        chkLarken.checked = !!sp.larkenEnabled;
+        updateIfaceRomName('larken');
+        larkenStatus.textContent = !sp.profile.timexAy ? 'TC2068 only'
+            : !romData['larken-l3.rom'] ? '(larken-l3.rom required)'
+            : sp._larkenOn ? 'the other disk interfaces are off meanwhile'
+            : sp.larkenEnabled && sp._oligerOn ? 'off while the Oliger is on' : '';
+    }
+
+    async function applyLarken() {
+        const sp = getSpectrum();
+        if (sp.larkenEnabled) {
+            await fetchRomIfMissing('larken-l3.rom');
+            const rom = romData['larken-l3.rom'];
+            try { if (rom) sp.larken.loadRom(new Uint8Array(rom)); }
+            catch (err) { showMessage(err.message, 'error'); }
+        }
+        const was = sp._larkenOn;
+        sp.updateBetaDiskPagingFlag();
+        updateOligerStatus();
+        updateLarkenStatus();
+        notifyDiskSystems();
+        if (sp._larkenOn || was) sp.reset();
+    }
+
+    chkLarken.addEventListener('change', async () => {
+        const sp = getSpectrum();
+        sp.larkenEnabled = chkLarken.checked;
+        storageSet('zxm8_larken', chkLarken.checked);
+        await applyLarken();
+        if (chkLarken.checked && !sp._larkenOn) {
+            showMessage('Larken: ' + larkenStatus.textContent, 'error');
+        } else {
+            showMessage(chkLarken.checked ? 'Larken disk interface on (machine reset)' : 'Larken disk interface off');
+        }
+    });
+
+    document.getElementById('btnLoadLarkenRom').addEventListener('click', () => {
+        document.getElementById('romLarkenInput').click();
+    });
+
+    document.getElementById('romLarkenInput').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        const data = await file.arrayBuffer();
+        try { prepareLarkenRom(data); }
+        catch (err) { showMessage(`${file.name}: ${err.message}`, 'error'); return; }
+        romData['larken-l3.rom'] = data;
+        setIfaceRomName('larken', file.name);
+        await applyLarken();
+        showMessage('LKDOS ROM loaded');
     });
 
     chkDidaktik.addEventListener('change', () => {

@@ -111,6 +111,7 @@ export function initFileLoader({
         fdd3: ['dsk'],                 // Timex FDD 3000 (TOS / CP/M)
         kdi: ['kdi', 'dsk'],           // Kempston Disc (x128's .kdi are EDSK)
         oliger: ['img'],               // Oliger 2068 (JLO SAFE)
+        larken: ['img'],               // Larken (LKDOS)
         trd: ['trd', 'scl', 'udi'],
         mgt: ['mgt', 'img'],
         mdr: ['mdr'],
@@ -150,6 +151,12 @@ export function initFileLoader({
         if (spectrum._oligerOn) {
             // Alone: its board B covers the others' ROMs
             systems.push({ id: 'oliger', name: 'Oliger', blankLabel: 'Blank SAFE disk', drives: 4, firstNumber: 0 });
+            return systems;
+        }
+        if (spectrum._larkenOn) {
+            // Alone too: the LKDOS cartridge covers the same addresses. No blank
+            // disk: LKDOS's FORMAT is a program on its system disk
+            systems.push({ id: 'larken', name: 'Larken', blankLabel: null, drives: 4, firstNumber: 0 });
             return systems;
         }
         if (spectrum.profile.betaDiskDefault || (spectrum.betaDiskEnabled && spectrum.memory.hasTrdosRom()) ||
@@ -214,6 +221,7 @@ export function initFileLoader({
             [spectrum.opusEnabled, spectrum._opusPagingEnabled, 'Opus Discovery', 'opus.rom'],
             [spectrum.didaktikEnabled, spectrum._didaktikPagingEnabled, 'Didaktik', 'didaktik.rom'],
             [spectrum.oligerEnabled, spectrum._oligerOn, 'Oliger', 'jlo-safe265.rom'],
+            [spectrum.larkenEnabled, spectrum._larkenOn || spectrum._oligerOn, 'Larken', 'larken-l3.rom'],
         ]) {
             if (on && !ok) waiting.push(`${name} needs ${rom}, or cannot page it on this machine`);
         }
@@ -257,7 +265,7 @@ export function initFileLoader({
         const drives = sys ? sys.drives : 4;
         for (let i = 0; i < 4; i++) {
             sel.options[i].style.display = i < drives ? '' : 'none';
-            // Microdrives are numbered 1-8, SAFE's drives 0-3; others use letters
+            // Microdrives are numbered 1-8, SAFE's and LKDOS's drives 0-3; others use letters
             sel.options[i].textContent = (sys && sys.firstNumber !== undefined)
                 ? (i + sys.firstNumber) + ':'
                 : String.fromCharCode(65 + i) + ':';
@@ -389,6 +397,7 @@ export function initFileLoader({
                 : result.diskType === 'fdd3' ? 'fdd3'
                 : result.diskType === 'kdi' ? 'kdi'
                 : result.diskType === 'oliger' ? 'oliger'
+                : result.diskType === 'larken' ? 'larken'
                 : 'beta';
             updateMediaIndicator(fileName, 'disk', drv);
             mediaCatalogAPI.buildDiskCatalog(drv, ctrl);
@@ -457,6 +466,10 @@ export function initFileLoader({
             const drv = result._driveIndex || 0;
             if (!spectrum.isRunning()) spectrum.start();
             showMessage(`Disk inserted in Oliger drive ${drv}: ${result.diskName} (${result.fileCount} files). CAT / lists it, LOAD /"name" loads`);
+        } else if (result.diskInserted && result.diskType === 'larken') {
+            const drv = result._driveIndex || 0;
+            if (!spectrum.isRunning()) spectrum.start();
+            showMessage(`Disk inserted in Larken drive ${drv}: ${result.diskName} (${result.fileCount} files). RANDOMIZE USR 100: CAT "", lists it`);
         } else if (result.diskInserted && result.diskType === 'opd') {
             // OPD disk inserted into the Opus Discovery
             const opdDrive = result._driveIndex || 0;
@@ -1101,6 +1114,7 @@ export function initFileLoader({
             : result.diskType === 'fdd3' ? 'fdd3'
             : result.diskType === 'kdi' ? 'kdi'
             : result.diskType === 'oliger' ? 'oliger'
+            : result.diskType === 'larken' ? 'larken'
             : 'beta';
         updateMediaIndicator(fileName, 'disk', drv);
 
@@ -1124,6 +1138,8 @@ export function initFileLoader({
             showMessage(`MGT inserted in +D ${letter}: ${result.diskName} (${result.fileCount} files)`);
         } else if (result.diskType === 'oliger') {
             showMessage(`Disk inserted in Oliger drive ${drv}: ${result.diskName} (${result.fileCount} files)`);
+        } else if (result.diskType === 'larken') {
+            showMessage(`Disk inserted in Larken drive ${drv}: ${result.diskName} (${result.fileCount} files)`);
         } else if (result.diskType === 'mdr') {
             showMessage(`Cartridge inserted in Microdrive ${drv + 1}: ${result.diskName} (${result.fileCount} files)`);
         } else {

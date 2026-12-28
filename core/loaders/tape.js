@@ -1344,7 +1344,7 @@ import { xorChecksum } from './common.js';
                 if (!basicRomIn(this.memory)) return false;
                 // Also don't trap if TR-DOS ROM is active (or a Beta 48's, by latch)
                 if (this.memory.trdosActive || (this.memory.beta48On && this.memory.beta48Latch) || this.memory.fdd3000Active ||
-                    this.memory.kempdiscActive || (this.memory.oligerOn && this.memory.oliger.active)) {
+                    this.memory.kempdiscActive || (this.memory.tsDisk && this.memory.tsDisk.active)) {
                     return false;
                 }
                 // …or any other interface whose ROM is paged in over the bottom
@@ -1463,7 +1463,7 @@ import { xorChecksum } from './common.js';
             if (this.memory.trdosActive) return false;
             if (this.memory.beta48On && this.memory.beta48Latch) return false;
             if (this.memory.fdd3000Active || this.memory.kempdiscActive) return false;
-            if (this.memory.oligerOn && this.memory.oliger.active) return false;
+            if (this.memory.tsDisk && this.memory.tsDisk.active) return false;
             if (this.memory.plusDActive || this.memory.discipleActive ||
                 this.memory.opusActive || this.memory.if1Active ||
                 this.memory.didaktikActive) return false;
