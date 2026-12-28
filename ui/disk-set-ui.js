@@ -29,6 +29,7 @@ export function diskController(result) {
         : result.diskType === 'd80' ? 'didaktik'
         : result.diskType === 'fdd3' ? 'fdd3'
         : result.diskType === 'kdi' ? 'kdi'
+        : result.diskType === 'oliger' ? 'oliger'
         : 'beta';
 }
 

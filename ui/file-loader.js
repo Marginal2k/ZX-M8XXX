@@ -109,6 +109,7 @@ export function initFileLoader({
         hc: ['dsk', 'img'],            // HC IF1: DSK, or raw IMG (converted). MGT is +D/DISCiPLE
         fdd3: ['dsk'],                 // Timex FDD 3000 (TOS / CP/M)
         kdi: ['kdi', 'dsk'],           // Kempston Disc (x128's .kdi are EDSK)
+        oliger: ['img'],               // Oliger 2068 (JLO SAFE)
         trd: ['trd', 'scl', 'udi'],
         mgt: ['mgt', 'img'],
         mdr: ['mdr'],
@@ -145,6 +146,12 @@ export function initFileLoader({
         } else if (spectrum._fdd3000PagingEnabled) {
             systems.push({ id: 'fdd3', name: 'FDD 3000', blankLabel: 'Blank DSK', drives: 4 });
         }
+        if (spectrum._oligerOn) {
+            // Alone: its board B covers the others' ROMs. No blank disk while
+            // its disks are read only
+            systems.push({ id: 'oliger', name: 'Oliger', blankLabel: null, drives: 4, firstNumber: 0 });
+            return systems;
+        }
         if (spectrum.profile.betaDiskDefault || (spectrum.betaDiskEnabled && spectrum.memory.hasTrdosRom()) ||
             spectrum.memory.beta48On) {
             systems.push({ id: 'trd', name: 'TR-DOS', blankLabel: 'Blank TRD', drives: 4 });
@@ -161,7 +168,7 @@ export function initFileLoader({
         }
         // The HC IF1 pages in through the IF1 machinery but has no microdrives
         if (spectrum._if1PagingEnabled && !spectrum.hcIf1) {
-            systems.push({ id: 'mdr', name: 'Microdrive', blankLabel: 'Blank MDR', drives: 4, numbered: true });
+            systems.push({ id: 'mdr', name: 'Microdrive', blankLabel: 'Blank MDR', drives: 4, firstNumber: 1 });
         }
         if (spectrum._opusPagingEnabled) {
             systems.push({ id: 'opd', name: 'Opus', blankLabel: 'Blank OPD', drives: 2 });
@@ -206,6 +213,7 @@ export function initFileLoader({
             [spectrum.if1Enabled, spectrum._if1PagingEnabled, 'Interface 1', 'if1.rom'],
             [spectrum.opusEnabled, spectrum._opusPagingEnabled, 'Opus Discovery', 'opus.rom'],
             [spectrum.didaktikEnabled, spectrum._didaktikPagingEnabled, 'Didaktik', 'didaktik.rom'],
+            [spectrum.oligerEnabled, spectrum._oligerOn, 'Oliger', 'jlo-safe265.rom'],
         ]) {
             if (on && !ok) waiting.push(`${name} needs ${rom}, or cannot page it on this machine`);
         }
@@ -249,15 +257,16 @@ export function initFileLoader({
         const drives = sys ? sys.drives : 4;
         for (let i = 0; i < 4; i++) {
             sel.options[i].style.display = i < drives ? '' : 'none';
-            // Microdrives are numbered 1-8, other systems use letters A-D
-            sel.options[i].textContent = (sys && sys.numbered)
-                ? (i + 1) + ':'
+            // Microdrives are numbered 1-8, SAFE's drives 0-3; others use letters
+            sel.options[i].textContent = (sys && sys.firstNumber !== undefined)
+                ? (i + sys.firstNumber) + ':'
                 : String.fromCharCode(65 + i) + ':';
         }
         if (sel.selectedIndex >= drives) sel.selectedIndex = 0;
 
         const blankBtn = document.getElementById('btnBlankDisk');
         if (blankBtn) {
+            blankBtn.style.display = sys && !sys.blankLabel ? 'none' : '';
             blankBtn.textContent = '\u{1F4BE} ' + (sys ? sys.blankLabel : 'Blank Disk');
             blankBtn.title = sys
                 ? `Insert blank formatted ${sys.name} ${sys.id === 'mdr' ? 'cartridge' : 'disk'} into the selected drive`
@@ -379,6 +388,7 @@ export function initFileLoader({
                 : result.diskType === 'd80' ? 'didaktik'
                 : result.diskType === 'fdd3' ? 'fdd3'
                 : result.diskType === 'kdi' ? 'kdi'
+                : result.diskType === 'oliger' ? 'oliger'
                 : 'beta';
             updateMediaIndicator(fileName, 'disk', drv);
             mediaCatalogAPI.buildDiskCatalog(drv, ctrl);
@@ -443,6 +453,10 @@ export function initFileLoader({
                 if (!spectrum.isRunning()) spectrum.start();
                 showMessage(`DSK inserted in FDD 3000 ${letter}: ${result.diskName}`);
             }
+        } else if (result.diskInserted && result.diskType === 'oliger') {
+            const drv = result._driveIndex || 0;
+            if (!spectrum.isRunning()) spectrum.start();
+            showMessage(`Disk inserted in Oliger drive ${drv}: ${result.diskName} (${result.fileCount} files). CAT / lists it, LOAD /"name" loads`);
         } else if (result.diskInserted && result.diskType === 'opd') {
             // OPD disk inserted into the Opus Discovery
             const opdDrive = result._driveIndex || 0;
@@ -1084,6 +1098,7 @@ export function initFileLoader({
             : result.diskType === 'd80' ? 'didaktik'
             : result.diskType === 'fdd3' ? 'fdd3'
             : result.diskType === 'kdi' ? 'kdi'
+            : result.diskType === 'oliger' ? 'oliger'
             : 'beta';
         updateMediaIndicator(fileName, 'disk', drv);
 
@@ -1105,6 +1120,8 @@ export function initFileLoader({
         } else if (result.diskType === 'mgt') {
             const letter = String.fromCharCode(65 + drv);
             showMessage(`MGT inserted in +D ${letter}: ${result.diskName} (${result.fileCount} files)`);
+        } else if (result.diskType === 'oliger') {
+            showMessage(`Disk inserted in Oliger drive ${drv}: ${result.diskName} (${result.fileCount} files)`);
         } else if (result.diskType === 'mdr') {
             showMessage(`Cartridge inserted in Microdrive ${drv + 1}: ${result.diskName} (${result.fileCount} files)`);
         } else {

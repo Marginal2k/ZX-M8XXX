@@ -88,6 +88,7 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
             // the ROM read is rom[plane * 4 + bank] (0 on every other machine)
             this.romPlane = 0;
             this.inspecting = false;   // peek(): a read without side effects
+            this.oligerOn = false;     // Oliger's board B may be over $0000-$3FFF
             // RAM page at $8000 (2 everywhere; the Scorpion GMX picks it with #78FD)
             this.slot2Page = 2;
             // Scorpion GMX: #DFFD bits 0-2 (RAM page bits 4-6) and #78FD
@@ -470,6 +471,13 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
                 return val;
             }
 
+            // Oliger board B: SAFE's ROM and RAM; a data read may page it out
+            if (this.oligerOn && addr < SLOT1_START && this.oliger.active) {
+                val = this.oliger.readMemory(addr);
+                if (this.onRead) this.onRead(addr, val);
+                return val;
+            }
+
             // HC IF1 overlay: 16KB ROM with 1KB RAM at $2800/$3800 (mirrored)
             if (this.hcIf1Rom !== null && this._hcIf1Visible(addr)) {
                 val = (addr & 0x2800) === 0x2800 ? this.hcIf1Ram[addr & 0x3FF] : this.hcIf1Rom[addr];
@@ -627,6 +635,11 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
 
             if (this.divmmcOn && addr < SLOT1_START && this.divmmc.active) {
                 this.divmmc.writeMemory(addr, val);
+                return;
+            }
+
+            if (this.oligerOn && addr < SLOT1_START && this.oliger.active) {
+                this.oliger.writeMemory(addr, val);
                 return;
             }
 

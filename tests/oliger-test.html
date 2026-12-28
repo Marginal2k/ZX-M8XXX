@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Oliger Disk Interface Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>Oliger Disk Interface Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // Oliger 2068 disk interface (core/oliger.js) with JLO SAFE: the timed
+        // WD1770 (core/wd1770.js), board B's paging, the disks, and SAFE itself.
+        import { Oliger, OLIGER_SKEW } from '../core/oliger.js';
+        import { Wd1770 } from '../core/wd1770.js';
+        import { RawDisk, detectRaw512, guessRaw512Geometry } from '../core/loaders/disk-raw512.js';
+        import { OligerLoader } from '../core/loaders/disk-oliger.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+
+        const REV = 698880, BYTE = REV / 6250;
+
+        // A version 2 disk made here: a BASIC program that prints a token, and
+        // 6000 bytes of CODE (two cylinders, so a side or a track is crossed)
+        const TOKEN = 'OLIGEROK';
+        const code = new Uint8Array(6000).map((_, i) => (i * 7 + (i >> 8)) & 0xFF);
+        function makeDisk(tracks, sides) {
+            const d = new Uint8Array(tracks * sides * 5120).fill(0xE5, 5120);
+            const total = tracks * sides - 1;
+            d.set([tracks, sides, total & 0xFF, total >> 8, total - 3, 0], 0x600);
+            const put = (at, s, n) => { for (let i = 0; i < n; i++) d[at + i] = s.charCodeAt(i) || 32; };
+            put(0x610, 'TESTDISK', 16);
+            const text = [0xF5, 0x22, ...[...TOKEN].map(c => c.charCodeAt(0)), 0x22, 0x0D];      // PRINT "..."
+            const basic = [0, 10, text.length, 0, ...text];
+            const cyl = (n) => sides === 2 ? [n >> 1, n & 1 ? 0xFF : 0] : [n, 0];
+            const entry = (i, name, type, length, start, param2, first, count) => {
+                const at = 0x620 + i * 20;
+                put(at, name, 10);
+                d.set([type, length & 0xFF, length >> 8, start & 0xFF, start >> 8, param2 & 0xFF, param2 >> 8,
+                    ...cyl(first), count], at + 10);
+            };
+            entry(0, 'prog', 0, basic.length, 10, basic.length, 1, 1);
+            entry(1, 'bytes', 3, code.length, 0x9000, 0x8000, 2, 2);
+            d[0x620 + 40] = 0x80;
+            d.set(basic, 5120); d.set(code, 2 * 5120);
+            return d;
+        }
+
+        function fdcWith(disk, tracks = 42, sides = 2) {
+            const fdc = new Wd1770();
+            const c = { t: 0 };
+            fdc.setRotationClock(() => c.t, () => REV);
+            fdc.reset();
+            if (disk) fdc.insertDisk(0, new RawDisk(disk, { tracks, sides, skew: OLIGER_SKEW }));
+            fdc.select(1, 0);
+            const until = (cond, max = 30 * REV) => {
+                const from = c.t;
+                while (!cond(fdc.read(0))) { c.t += 50; if (c.t - from > max) return null; }
+                return (c.t - from) / REV;
+            };
+            const read = (n) => {
+                const out = [];
+                while (out.length < n) {
+                    const s = fdc.read(0);
+                    if (s & 2) out.push(fdc.read(3)); else if (!(s & 1)) break;
+                    c.t += 40;
+                }
+                return out;
+            };
+            return { fdc, c, until, read };
+        }
+
+        function units() {
+            section('WD1770: time');
+            const disk = makeDisk(42, 2);
+            {
+                const { fdc, c, until, read } = fdcWith(disk);
+                fdc.write(0, 0x00);
+                const spin = until(s => !(s & 1));
+                assert(spin > 5.99 && spin < 6.1 && (fdc.read(0) & 0xA4) === 0xA4,
+                    'Restore from a stopped motor: 6 revolutions, then motor on, spun up, track 0', String(spin));
+                fdc.write(3, 5); fdc.write(0, 0x10);
+                const seek = until(s => !(s & 1));
+                assert(fdc.track === 5 && fdc.drives[0].head === 5 && Math.abs(seek - 5 * 6 / 200) < 0.01 && !(fdc.read(0) & 4),
+                    'Seek to track 5 takes five 6 ms steps', String(seek));
+                fdc.write(2, 1); fdc.write(0, 0x90);
+                const from = c.t, got = read(5120);
+                const at = 5 * 2 * 5120;
+                assert(got.length === 5120 && got.every((b, i) => b === disk[at + i]), 'a multi-sector read: the whole track, 1 to 10');
+                assert((c.t - from) / REV < 2.01, 'in a revolution, once sector 1 has come round');
+                assert(fdc.sector === 10 && fdc.busy, 'just after the last byte the sector register still says 10');
+                c.t += 3 * BYTE;
+                assert(fdc.read(2) === 11 && fdc.busy, 'after the CRC it says 11, BUSY still on: what SAFE waits for');
+                fdc.write(0, 0xD0);
+                assert((fdc.read(0) & 0x5D) === 0, 'Force Interrupt there: not busy, no error bits', fdc.read(0).toString(16));
+                fdc.write(2, 11); fdc.write(0, 0x80);
+                const rnf = until(s => !(s & 1));
+                assert(rnf > 4.99 && rnf < 5.1 && (fdc.read(0) & 0x10), 'a missing sector: Record Not Found after 5 revolutions', String(rnf));
+                fdc.write(2, 3); fdc.write(0, 0x80);
+                until(s => !(s & 1));
+                assert((fdc.read(0) & 0x04) && fdc.read(3) === disk[at + 3 * 512 - 1],
+                    'bytes nobody takes are lost: Lost Data, and the last one stays in the data register');
+                fdc.write(0, 0xC0);
+                const id = read(6);
+                assert(id[0] === 5 && id[1] === 0 && id[2] >= 1 && id[2] <= 10 && id[3] === 2, 'Read Address: track, side, sector, size', id.join());
+                until(s => !(s & 1));
+                fdc.write(2, 1); fdc.write(0, 0xA0);
+                assert((fdc.read(0) & 0x41) === 0x40, 'a write is refused at once: the disk is protected');
+                c.t += 10.1 * REV;
+                assert(!(fdc.read(0) & 0x80), 'the motor stops 10 revolutions after the last command');
+            }
+            {
+                const { fdc, c, until } = fdcWith(null);
+                fdc.write(0, 0x00);
+                assert(until(s => !(s & 1), 40 * REV) === null, 'no disk, no index pulses: a Restore from a stopped motor waits');
+                fdc.write(0, 0xD0);
+                assert(!(fdc.read(0) & 1), 'and Force Interrupt ends it');
+                fdc.insertDisk(1, new RawDisk(disk, { tracks: 42, sides: 2 }));
+                fdc.insertDisk(2, new RawDisk(disk, { tracks: 42, sides: 2 }));
+                fdc.select(6, 0);
+                for (let i = 0; i < 3; i++) { fdc.write(0, 0x58); c.t += REV; }
+                fdc.read(0);
+                assert(fdc.drives.map(d => d.head).join() === '0,3,3,0', 'two drives selected step together (SAFE\'s MOVE)');
+            }
+
+            section('board B');
+            const o = new Oliger();
+            o.loadRom(new Uint8Array(8192).map((_, i) => i & 0xFF));
+            let data = false;
+            o.isDataRead = () => data;
+            const inAt = [];
+            for (let pc = 0; pc < 0x10000; pc++) { o.active = false; o.beforeFetch(pc); if (o.active) inAt.push(pc); }
+            assert(inAt.join() === [8, 9, 10, 11, 12, 13, 14, 15, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F].join(),
+                'in at a fetch from $0008-$000F or $0068-$006F, nowhere else', inAt.map(a => a.toString(16)).join());
+            o.active = true; o.readMemory(8);
+            const fetched = o.active;
+            data = true; o.readMemory(0x10);
+            const other = o.active;
+            assert(fetched && other && o.readMemory(8) === 8 && !o.active, 'out at a data read of them, not at a fetch or another address');
+            o.active = true; o.writeMemory(0x2005, 0x5A); o.writeMemory(5, 0x5A);
+            assert(o.readMemory(0x2005) === 0x5A && o.readMemory(5) === 5, 'RAM at $2000, the ROM ignores writes');
+            assert([0x8F, 0x9F, 0xAF, 0xBF].every(p => o.isFdcPort(p)) && !o.isFdcPort(0xB7) && !o.isFdcPort(0xFF),
+                'WD1770 on $8F/$9F/$AF/$BF');
+            o.portOut(0xB7, 0xC4);
+            assert(o.fdc.selected === 4 && o.fdc.side === 1 && o.fdc.density === false, '$B7: drive bits, density, side');
+            let threw = false;
+            try { o.loadRom(new Uint8Array(16384)); } catch (e) { threw = true; }
+            assert(threw, 'a ROM that is not 8KB is refused');
+
+            section('disks');
+            const files = OligerLoader.listFiles(disk);
+            assert(files.length === 2 && files[0].name === 'prog' && files[0].autostart === 10 &&
+                files[1].typeName === 'CODE' && files[1].length === 6000 && files[1].startAddr === 0x9000 &&
+                OligerLoader.diskName(disk) === 'TESTDISK', 'the catalogue: names, types, lengths, autostart');
+            const g = (d) => { const f = detectRaw512(d); return f && f.id + ' ' + f.geometry.tracks + 'x' + f.geometry.sides; };
+            assert(g(makeDisk(40, 2)) === 'oliger 40x2' && g(makeDisk(80, 1)) === 'oliger 80x1',
+                '409600 bytes both: 40 x 2 or 80 x 1 is read off the header');
+            assert(g(makeDisk(82, 1).subarray(0, 409600)) === 'oliger 80x1', 'a dump shorter than the header says');
+            const one = makeDisk(40, 1), both = new Uint8Array(409600).fill(0xE5);
+            for (let t = 0; t < 40; t++) both.set(one.subarray(t * 5120, (t + 1) * 5120), t * 2 * 5120);
+            const geo = OligerLoader.geometry(both), wide = new RawDisk(both, geo);
+            assert(geo.tracks === 40 && geo.sides === 1 && geo.step === 2 && wide.readSector(3, 0, 1)[0] === one[3 * 5120] &&
+                wide.readSector(3, 0, 1)[1] === one[3 * 5120 + 1] && !wide.readSector(3, 1, 1),
+                'one side dumped along with the empty other: every other track is the disk', JSON.stringify(geo));
+            assert(g(new Uint8Array(819200)) === null && g(new Uint8Array(819200).fill(0xE5)) === null && g(new Uint8Array(100)) === null,
+                'blank, unformatted and tiny files are nobody\'s');
+            assert(guessRaw512Geometry(409600).sides === 2 && guessRaw512Geometry(204800).sides === 1 && guessRaw512Geometry(5120) === null,
+                'without a catalogue the size decides');
+            const cut = new RawDisk(disk.subarray(0, 5120 * 3 + 700), { tracks: 42, sides: 2 });
+            assert(cut.readSector(1, 1, 1) && !cut.readSector(1, 1, 2) && !cut.readSector(0, 0, 0) && !cut.readSector(0, 0, 11),
+                'sectors a dump does not hold are missing, not zeros');
+        }
+
+        function screenText(sp) {
+            const m = sp.memory, rom = m.rom[0];
+            let out = '';
+            for (let row = 0; row < 24; row++) {
+                for (let col = 0; col < 32; col++) {
+                    let ch = ' ';
+                    for (let c = 33; c < 128; c++) {
+                        let match = true;
+                        for (let y = 0; y < 8 && match; y++) {
+                            const a = 0x4000 | ((row & 0x18) << 8) | (y << 8) | ((row & 7) << 5) | col;
+                            if (m.peek(a) !== rom[0x3D00 + (c - 32) * 8 + y]) match = false;
+                        }
+                        if (match) { ch = String.fromCharCode(c); break; }
+                    }
+                    out += ch;
+                }
+                out += '\n';
+            }
+            return out;
+        }
+
+        async function runTests() {
+            units();
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            const sp = frame.contentWindow.spectrum;
+            const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled'];
+            const was = FLAGS.map(f => sp[f]);
+            const stored = localStorage.getItem('zxm8_oliger');
+            const insert = (bytes, name, drive = 0) => sp.loadFile(new File([bytes], name), drive);
+            try {
+                for (const f of FLAGS) sp[f] = false;
+                section('which interface an .img is for');
+                await zx.ready({ machine: '48k' });
+                zx.pause();
+                for (const f of FLAGS) sp[f] = false;
+                sp.updateBetaDiskPagingFlag();
+                let msg = '';
+                try { await insert(makeDisk(40, 2), 'o.img'); } catch (e) { msg = e.message; }
+                assert(/Oliger/.test(msg) && /TC2068/.test(msg), 'an Oliger disk with no Oliger says what it needs', msg);
+                const mgt = await insert(new Uint8Array(819200), 'blank.img');
+                assert(mgt.diskType === 'mgt', 'any other .img still goes to the +D');
+                sp.oligerEnabled = true;
+                sp.oliger.loadRom(new Uint8Array(8192));
+                sp.updateBetaDiskPagingFlag();
+                assert(!sp._oligerOn, 'the interface is not offered on a 48K');
+
+                section('JLO SAFE on a TC2068');
+                const res = await fetch('../roms/jlo-safe265.rom');
+                if (!res.ok) { skip('roms/jlo-safe265.rom not present'); return; }
+                let up = true;
+                try { await zx.ready({ machine: 'tc2068' }); } catch (e) { up = false; }
+                if (!up || sp.machineType !== 'tc2068') { skip('the TC2068 ROM is not present'); return; }
+                zx.pause();
+                for (const f of FLAGS) sp[f] = false;
+                sp.oliger.loadRom(new Uint8Array(await res.arrayBuffer()));
+                sp.oligerEnabled = sp.plusDEnabled = true;
+                sp.updateBetaDiskPagingFlag();
+                assert(sp._oligerOn && !sp._plusDPagingEnabled && !sp._isPlusDActive(), 'on, and a +D stands aside');
+                sp.plusDEnabled = false;
+
+                // commands SAFE sends: every multi-sector read has to end in its
+                // Force Interrupt, or SAFE took it for an error and tried again
+                let reads = 0, stops = 0;
+                const pw = sp.cpu.portWrite;
+                sp.cpu.portWrite = (p, v, t) => {
+                    if ((p & 0xFF) === 0x8F) { if (v === 0x90) reads++; if (v === 0xD0) stops++; }
+                    return pw(p, v, t);
+                };
+                const press = async (keys) => {
+                    for (const k of keys) sp.ula.keyDown(k); await zx.runFrames(4);
+                    for (const k of keys) sp.ula.keyUp(k); await zx.runFrames(6);
+                };
+                const SYM = { '"': 'p', '/': 'v', '*': 'b', '-': 'j' };
+                const type = async (text) => {
+                    for (const ch of text) {
+                        if (SYM[ch]) await press(['SYM', SYM[ch]]);
+                        else if (/[A-Z]/.test(ch)) await press(['CAPS', ch.toLowerCase()]);
+                        else await press([ch === ' ' ? 'Space' : ch]);
+                    }
+                };
+                const extended = async (keys) => { await press(['CAPS', 'SYM']); await press(keys); };
+                const enter = async (frames) => { await press(['Enter']); await zx.runFrames(frames); };
+                const boot = async () => { sp.reset(); await zx.runFrames(300); await press(['Enter']); };
+                const cat = async () => { await extended(['SYM', '9']); await type('/'); await enter(400); };
+                const load = async (name, ext, frames = 400) => {
+                    await type('j/"' + name + '"');                 // J is LOAD
+                    if (ext) await extended([ext]);                 // I: CODE, G: ABS
+                    await enter(frames);
+                };
+
+                sp.reset();
+                assert(sp.oliger.active, 'board B is in after a reset');
+                await zx.runFrames(300);
+                assert(!sp.oliger.active && /Timex Computer Corp/.test(screenText(sp)), 'SAFE starts, then hands over to BASIC',
+                    screenText(sp).trim().slice(0, 60));
+                sp.oliger.active = true;
+                sp.memory.peek(8);
+                assert(sp.oliger.active, 'a debugger looking at $0008 does not page it out');
+                sp.oliger.active = false;
+
+                for (const [tracks, sides] of [[42, 2], [80, 1]]) {
+                    const r = await insert(makeDisk(tracks, sides), 'test.img');
+                    zx.pause();
+                    assert(r.diskType === 'oliger' && r.fileCount === 2, `${tracks} x ${sides}: the .img goes to the Oliger, 2 files`);
+                    await boot();
+                    reads = stops = 0;
+                    await cat();
+                    let t = screenText(sp);
+                    assert(/JLO SAFE V2.65/.test(t) && /TESTDISK/.test(t) && /prog +BASIC/.test(t) && /bytes +BYTES +2 +6000 36864/.test(t),
+                        'CAT / lists it', t.trim().slice(0, 200));
+                    await boot();
+                    await load('prog');
+                    assert(screenText(sp).includes(TOKEN), 'LOAD /"prog" loads the program and it runs', screenText(sp).trim().slice(0, 60));
+                    await boot();
+                    await load('bytes', 'i');
+                    let bad = 0;
+                    for (let i = 0; i < code.length; i++) if (sp.memory.peek(0x9000 + i) !== code[i]) bad++;
+                    assert(bad === 0 && /0 OK/.test(screenText(sp)), 'LOAD /"bytes" CODE: 6000 bytes over two cylinders, all right',
+                        bad + ' differ / ' + screenText(sp).trim().slice(0, 60));
+                    assert(reads > 3 && reads === stops, 'no read was tried twice', reads + ' reads, ' + stops + ' stops');
+                }
+                await boot();
+                await load('none');
+                assert(/File not found/.test(screenText(sp)), 'a file that is not there: SAFE\'s own report', screenText(sp).trim().slice(0, 60));
+                for (let d = 0; d < 4; d++) sp.oliger.fdc.ejectDisk(d);
+                await boot();
+                await cat();
+                const waiting = sp.oliger.active;
+                for (const k of ['CAPS', 'Space']) sp.ula.keyDown(k);
+                await zx.runFrames(20);
+                for (const k of ['CAPS', 'Space']) sp.ula.keyUp(k);
+                await zx.runFrames(50);
+                assert(waiting && !sp.oliger.active && /BREAK/i.test(screenText(sp)), 'no disk: CAT waits for one, BREAK stops it',
+                    waiting + ' ' + screenText(sp).trim().slice(0, 60));
+
+                sp.cpu.portWrite = pw;
+
+                section('Settings and the Disk tab');
+                const doc = frame.contentDocument, $ = (id) => doc.getElementById(id);
+                sp.oligerEnabled = false;
+                sp.updateBetaDiskPagingFlag();
+                $('chkOliger').checked = false;
+                $('chkOliger').click();
+                await until(() => sp._oligerOn, 100, 50);
+                zx.pause();
+                assert(sp._oligerOn && /off meanwhile/.test($('oligerStatus').textContent) && $('oligerRomName').textContent,
+                    'the Settings row switches it on, with its ROM\'s name', $('oligerStatus').textContent);
+                const drives = [...$('driveSelectorSelect').options].map(o => o.textContent.trim()).slice(0, 4).join(' ');
+                assert($('diskSystemSelect').value === 'oliger' && drives === '0: 1: 2: 3:' && $('btnBlankDisk').style.display === 'none',
+                    'the Disk tab: Oliger, drives 0-3 as SAFE counts them, no blank disk', drives);
+                $('driveSelectorSelect').selectedIndex = 1;
+                const files = new (frame.contentWindow.DataTransfer)();
+                files.items.add(new frame.contentWindow.File([makeDisk(42, 2)], 'ui.img'));
+                $('loadDiskFile').files = files.files;
+                $('loadDiskFile').dispatchEvent(new frame.contentWindow.Event('change'));
+                await until(() => sp.loadedOligerDisks[1], 100, 50);
+                await wait(200);
+                zx.pause();
+                const list = $('diskCatalog') ? $('diskCatalog').textContent : '';
+                assert(sp.oliger.fdc.drives[1].disk && /1: ui.img/.test(list) && /prog/.test(list) && /bytes +CODE +9000h +6000b/.test(list),
+                    'Load Disk puts it in the chosen drive and lists it', list.slice(0, 120));
+                const tabs = $('diskDriveTabs') ? $('diskDriveTabs').textContent : '';
+                assert(/1:/.test(tabs), 'its drive has a tab', tabs);
+                sp.oliger.fdc.ejectDisk(1);
+                sp.loadedOligerDisks[1] = sp.loadedOligerDiskFiles[1] = null;
+                await zx.ready({ machine: '48k' });
+                zx.pause();
+                assert(!sp._oligerOn && $('oligerStatus').textContent === 'TC2068 only' && !/oliger/.test($('diskSystemSelect').value),
+                    'on a 48K the row says TC2068 only', $('oligerStatus').textContent);
+                await zx.ready({ machine: 'tc2068' });
+                zx.pause();
+                assert(sp._oligerOn, 'and back on a TC2068 it is on again');
+
+                section('real disks');
+                const disks = [['oliger', 'JLOBBS', 18], ['2', 'two', 7], ['ProFile+5(O)', 'FRANK\'S UPDATE 1', 9], ['PubDom5', 'Lambert 02 20 19', 53]];
+                for (const [file, name, count] of disks) {
+                    const f = await fetch('../headless/oliger/disk/' + encodeURIComponent(file) + '.img');
+                    if (!f.ok) { skip(`headless/oliger/disk/${file}.img not present`); continue; }
+                    const r = await insert(new Uint8Array(await f.arrayBuffer()), file + '.img');
+                    zx.pause();
+                    await boot();
+                    await cat();
+                    assert(r.fileCount === count && screenText(sp).includes(name), `${file}.img: ${count} files, SAFE reads "${name}"`,
+                        r.fileCount + ' / ' + screenText(sp).trim().slice(0, 100));
+                }
+                const s1 = await fetch('../headless/oliger/disk/1.img');
+                if (s1.ok) {
+                    await insert(new Uint8Array(await s1.arrayBuffer()), '1.img');
+                    zx.pause();
+                    await boot();
+                    await load('bridge', 'g', 500);
+                    assert(sp.cpu.pc >= 0x6000 && /R.Wheen/.test(screenText(sp)), 'LOAD /"bridge" ABS: a saved machine state goes on running',
+                        sp.cpu.pc.toString(16) + ' ' + screenText(sp).trim().slice(0, 60));
+                } else skip('headless/oliger/disk/1.img not present');
+            } finally {
+                FLAGS.forEach((f, i) => { sp[f] = was[i]; });
+                sp.updateBetaDiskPagingFlag();
+                if (stored === null) localStorage.removeItem('zxm8_oliger'); else localStorage.setItem('zxm8_oliger', stored);
+            }
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>

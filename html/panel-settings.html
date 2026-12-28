@@ -637,6 +637,15 @@
                         </select>
                         <span id="kempdiscStatus" class="iface-status"></span>
                     </div>
+                    <div class="iface-row">
+                        <label class="checkbox-label iface-name" title="Oliger 2068 disk interface with JLO SAFE V2.65 (John Oliger): a WD1770 on $8F/$9F/$AF/$BF, drive select $B7, 8KB ROM and 8KB RAM of its own at $0000-$3FFF. TC2068 only; the other disk interfaces are off while it is on. Disks: .img (10 x 512-byte sectors), up to 4 drives, read only for now. Commands: CAT /, LOAD /&quot;name&quot;, LET /D=drive.">
+                            <input type="checkbox" id="chkOliger"> Oliger (TC2068)
+                        </label>
+                        <button id="btnLoadOligerRom" class="control-btn iface-rom-btn" title="Load JLO SAFE ROM file (jlo-safe265.rom, 8KB: SAFESRC.BIN of safe265.zip)">Load ROM</button>
+                        <input type="file" id="romOligerInput" class="file-input" accept=".rom,.bin" style="display:none">
+                        <span id="oligerRomName" class="iface-rom-name"></span>
+                        <span id="oligerStatus" class="iface-status"></span>
+                    </div>
                     <div class="iface-row" id="didaktik128Row">
                         <label class="checkbox-label" style="margin-left: 15px;" title="The 48-to-128K upgrade patch that made a D40/D80 usable on a 128K: the paging port decoder requires A5, and the ROM is hardwired to page 1 (48K BASIC). A stock 128K cannot run a Didaktik; some upgrade services fitted this.">
                             <input type="checkbox" id="chkDidaktik128"> 128K hardware patch
