@@ -5885,7 +5885,14 @@ import { Nvram24c16 } from './nvram.js';
         // when execution moves to RAM (>=4000h)
         // Works on Pentagon (always) and 48K/128K (when Beta Disk enabled in settings)
         updateBetaDiskPaging() {
-            if (this._tsDisk) { this._tsDisk.beforeFetch(this.cpu.pc); return; }
+            if (this._tsDisk) {
+                if (this.oliger.nmiPending && this._oligerOn && !this.oliger.active) {
+                    this.oliger.nmiPending = false;
+                    this._addCpuT(this.cpu.nmi());
+                }
+                this._tsDisk.beforeFetch(this.cpu.pc);
+                return;
+            }
             // A DivMMC takes its place at $3Dxx. Every loop that runs the CPU,
             // the debugger's too, comes through here before each instruction.
             // An RZX was recorded without one and brings its own port values.
@@ -7975,6 +7982,16 @@ import { Nvram24c16 } from './nvram.js';
                     'It needs a TC2068 with that interface on (Settings \u2192 Machines \u2192 Disk interfaces)');
             }
             return null;
+        }
+
+        /**
+         * The Oliger's NMI SAVE button. SAFE's manual forbids it while board B
+         * is in (its handler would save itself), so the press waits.
+         */
+        triggerOligerNmi() {
+            if (!this._oligerOn) return false;
+            this.oliger.nmiPending = true;
+            return true;
         }
 
         /** An Oliger disk into one of its four drives */

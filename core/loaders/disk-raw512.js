@@ -34,6 +34,9 @@ export function detectRaw512(data) {
     return null;
 }
 
+/** An .img the Explorer opens as a disk: a +D's by its size, or a JLO SAFE one. Not LKDOS or Aerco yet */
+export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || (detectRaw512(data) || {}).id === 'oliger';
+
 /**
  * Tracks and sides from the size alone, for a disk with no catalogue to ask:
  * one side up to 42 tracks, else two. Null: not a dump of this kind at all.
