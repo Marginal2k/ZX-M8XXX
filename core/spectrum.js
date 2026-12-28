@@ -76,6 +76,8 @@ import { HcDiskLoader } from './loaders/disk-hc.js';
 import { Fdd3000 } from './fdd3000.js';
 import { Oliger, OLIGER_SKEW } from './oliger.js';
 import { OligerLoader } from './loaders/disk-oliger.js';
+import { Aerco } from './aerco.js';
+import { AercoLoader } from './loaders/disk-aerco.js';
 import { RawDisk, detectRaw512, guessRaw512Geometry } from './loaders/disk-raw512.js';
 import { KempstonDisc, KEMPDISC_A6_ROMS, KEMPDISC_128_ROMS } from './kempdisc.js';
 import { KdosLoader } from './loaders/disk-kdos.js';
@@ -171,6 +173,14 @@ import { Nvram24c16 } from './nvram.js';
             this.memory.oliger = this.oliger;
             this.loadedOligerDisks = [null, null, null, null];         // { name, data } per drive
             this.loadedOligerDiskFiles = [null, null, null, null];     // the SAFE catalogue
+            // Aerco FD-68 (core/aerco.js): a WD1797, 64KB of RAM as the DOCK bank. TC2068.
+            this.aerco = new Aerco();
+            this.aercoEnabled = storageGet('zxm8_aerco') === 'true';
+            this._aercoOn = false;
+            this.loadedAercoDisks = [null, null, null, null];          // { name, data } per drive
+            this.loadedAercoDiskFiles = [null, null, null, null];      // the DOS or CP/M directory
+            /** Oliger or Aerco: the other disk interfaces stand aside */
+            this._tsDiskOn = false;
             // DivMMC (core/divmmc.js): esxDOS and an SD card, ports $E3/$E7/$EB.
             // `divmmcEnabled` is the setting, `_divmmcOn` says it is fitted.
             // `divmmcSdOnly` leaves esxDOS out, as having no ROM does: the ports
@@ -1788,6 +1798,8 @@ import { Nvram24c16 } from './nvram.js';
             }
             // Oliger: board B is in after a reset, and SAFE starts first
             if (this._oligerOn) this.oliger.reset(true);
+            // Aerco: the latch cleared, so its EPROM is what the ROM finds in the DOCK
+            if (this._aercoOn) this.aerco.reset();
             this._beta48Master = 0;
             this.memory.beta48WindowOff = false;
 
@@ -1830,7 +1842,7 @@ import { Nvram24c16 } from './nvram.js';
             // - Page in +D ROM so boot code at $0000 runs and initializes workspace
             if (this.plusDEnabled && this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1 && !this._fdd3000PagingEnabled &&
-                !this._divmmcOn && !this._oligerOn) {
+                !this._divmmcOn && !this._tsDiskOn) {
                 this.plusD.reset();
                 this.memory.plusDActive = true;
             }
@@ -1870,7 +1882,7 @@ import { Nvram24c16 } from './nvram.js';
          * with the HC IF1 on the bus rather than the badge on the case.
          */
         _fdd3000Ok() {
-            return !this._divmmcOn && !this._oligerOn && this.fdd3000Enabled && this.fdd3000.hasRoms() &&
+            return !this._divmmcOn && !this._tsDiskOn && this.fdd3000Enabled && this.fdd3000.hasRoms() &&
                 (this.profile.pagingModel === 'none' || this.profile.pagingModel === '128k');
         }
 
@@ -1930,6 +1942,14 @@ import { Nvram24c16 } from './nvram.js';
          */
         _oligerOk() {
             return this.oligerEnabled && this.oliger.hasRom() && !!this.profile.timexAy;
+        }
+
+        /**
+         * Aerco FD-68: switched on, and a TC2068, whose DOCK bank it is. Its
+         * ports (A5 = 0) are Oliger's too, so the two cannot be in together.
+         */
+        _aercoOk() {
+            return this.aercoEnabled && !!this.profile.timexAy && !this._oligerOk();
         }
 
         /**
@@ -2236,13 +2256,13 @@ import { Nvram24c16 } from './nvram.js';
         _isPlusDActive() {
             // Per FUSE: +D ports always respond when hardware is available
             // (not gated by memory paging state or disk presence)
-            return !this._divmmcOn && !this._oligerOn && this.plusDEnabled && this.plusD && this.memory.hasPlusDRom() &&
+            return !this._divmmcOn && !this._tsDiskOn && this.plusDEnabled && this.plusD && this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1 &&
                 !this._fdd3000PagingEnabled;      // both claim port $EF
         }
 
         _isIF1Active() {
-            return !this._divmmcOn && !this._oligerOn && this.if1Enabled && this.microdrive && this.microdrive.hasAnyCartridge() &&
+            return !this._divmmcOn && !this._tsDiskOn && this.if1Enabled && this.microdrive && this.microdrive.hasAnyCartridge() &&
                 this.memory.hasIF1Rom() && !this.hcIf1;
         }
 
@@ -2566,7 +2586,7 @@ import { Nvram24c16 } from './nvram.js';
         }
 
         _isDiscipleActive() {
-            return !this._divmmcRom && !this._oligerOn && this.discipleEnabled && this.memory.hasDiscipleRom() &&
+            return !this._divmmcRom && !this._tsDiskOn && this.discipleEnabled && this.memory.hasDiscipleRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1;
         }
 
@@ -2717,11 +2737,13 @@ import { Nvram24c16 } from './nvram.js';
                 const betaDiskActive = this._isBetaDiskActive();
 
 
-                let uscRead = null, divRead = null, zcRead = null;
+                let uscRead = null, divRead = null, zcRead = null, aercoRead = null;
                 if (this._isGmxPort(port)) {
                     result = this._gmxRead(port & 0xFFFF);
                 } else if (this._oligerOn && this.oliger.isFdcPort(lowByte)) {
                     result = this.oliger.portIn(lowByte);     // Oliger: WD1770
+                } else if (this._aercoOn && (aercoRead = this.aerco.portIn(port)) !== null) {
+                    result = aercoRead;                  // Aerco FD-68: WD1797
                 } else if (this._divmmcOn && (divRead = this.divmmc.portIn(lowByte)) !== null) {
                     result = divRead;                    // DivMMC: the SD card
                 } else if (this.uscOn && lowByte === 0x77 && (uscRead = this.usc.in(port, this.absTStates())) !== null) {
@@ -3297,6 +3319,7 @@ import { Nvram24c16 } from './nvram.js';
                 return;
             }
             if (this._oligerOn && this.oliger.portOut(lowByte, val)) return;
+            if (this._aercoOn && this.aerco.portOut(port, val)) return;
             // Kempston Disc: WD1770, drive select $DF, ROM in $FD / out $D7
             if (this._kempdiscEnabledFlag && this.kempdisc.portOut(port & 0xFFFF, val)) {
                 this.memory.kempdiscActive = this.kempdisc.active;
@@ -3789,6 +3812,8 @@ import { Nvram24c16 } from './nvram.js';
                         this.memory.if1Active = false;
                         this._if1PageOutPending = false;
                     }
+                    // Aerco FD-68: DRQ is wired to NMI
+                    if (this._aercoOn && this.aerco.fdc.drqRose()) this._addCpuT(this.cpu.nmi());
                     // Opus DRQ is wired to NMI, delayed to the chip's byte rate
                     if (this._opusNmiPending) {
                         if (this.diskClockNow() >= this._opusDrqDue) {
@@ -4435,6 +4460,8 @@ import { Nvram24c16 } from './nvram.js';
                         this.memory.if1Active = false;
                         this._if1PageOutPending = false;
                     }
+                    // Aerco FD-68: DRQ is wired to NMI
+                    if (this._aercoOn && this.aerco.fdc.drqRose()) this._addCpuT(this.cpu.nmi());
                     // Opus DRQ is wired to NMI, delayed to the chip's byte rate
                     if (this._opusNmiPending) {
                         if (this.diskClockNow() >= this._opusDrqDue) {
@@ -5705,7 +5732,7 @@ import { Nvram24c16 } from './nvram.js';
         _wireDiskRotation() {
             const now = () => this.diskClockNow();
             const rev = () => revolutionTStates(this.timing.tstatesPerFrame);
-            for (const ctrl of [this.betaDisk, this.plusD, this.opus, this.didaktik, this.oliger.fdc]) {
+            for (const ctrl of [this.betaDisk, this.plusD, this.opus, this.didaktik, this.oliger.fdc, this.aerco.fdc]) {
                 if (ctrl && typeof ctrl.setRotationClock === 'function') {
                     ctrl.setRotationClock(now, rev);
                 }
@@ -5724,6 +5751,16 @@ import { Nvram24c16 } from './nvram.js';
                     m.opusActive = m.didaktikActive = false;
             }
             this.memory.oligerOn = oliger;
+            const aerco = this._aercoOk();
+            if (aerco !== this._aercoOn) {
+                this._aercoOn = aerco;
+                this.aerco.reset();
+                const m = this.memory;
+                m.trdosActive = m.if1Active = m.plusDActive = m.discipleActive =
+                    m.opusActive = m.didaktikActive = false;
+            }
+            this._applyTimexCartridge();
+            const tsDisk = this._tsDiskOn = oliger || aerco;
             // Beta 48: an add-on Beta Disk (not the built-in one of a Pentagon or
             // Scorpion) set to a Beta 48 variant, with its ROM loaded. Never on an
             // HC-2000: a Beta 48 claims any port xxxxx111, which takes $07 and $87
@@ -5745,7 +5782,7 @@ import { Nvram24c16 } from './nvram.js';
                     m.opusActive = m.didaktikActive = false;
             }
             this.memory.divmmcOn = div;
-            const beta48 = !div && !oliger && !this.profile.betaDiskDefault && this.betaDiskEnabled &&
+            const beta48 = !div && !tsDisk && !this.profile.betaDiskDefault && this.betaDiskEnabled &&
                 this.betaVariant !== '128' && this.memory.hasBeta48Rom() && !this.hcIf1;
             if (beta48 !== this.memory.beta48On) {
                 this.memory.beta48On = beta48;
@@ -5760,13 +5797,13 @@ import { Nvram24c16 } from './nvram.js';
             // The other four overlay $0000-$3FFF, which +2A/+3 paging owns.
             // Not beside an HC IF1 either: it pages in at the same $0008 and
             // TR-DOS overlays $0000-$3FFF. Only the Beta 48 was guarded before.
-            this._betaDiskPagingEnabled = !divRom && !oliger && !beta48 && !this.hcIf1 &&
+            this._betaDiskPagingEnabled = !divRom && !tsDisk && !beta48 && !this.hcIf1 &&
                 this.memory.hasTrdosRom() &&
                 (this.profile.betaDiskDefault || this.betaDiskEnabled);
             // Interface 1 ROM paging flag: IF1 enabled + ROM loaded + compatible machine
             // IF1 is NOT compatible with +2A/+3 (they have their own extended paging)
             this._if1PagingEnabled = this._isHcIf1Present() || (
-                !div && !oliger && this.if1Enabled &&
+                !div && !tsDisk && this.if1Enabled &&
                 this.memory.hasIF1Rom() &&
                 this.profile.pagingModel !== '+2a' &&
                 !this.hcIf1);
@@ -5789,7 +5826,7 @@ import { Nvram24c16 } from './nvram.js';
                 this.memory.fdd3000Active = false;
                 if (fdd3) this.fdd3000.reset(true);
             }
-            this._plusDPagingEnabled = !fdd3 && !div && !oliger &&
+            this._plusDPagingEnabled = !fdd3 && !div && !tsDisk &&
                 this.plusDEnabled &&
                 this.memory.hasPlusDRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5797,7 +5834,7 @@ import { Nvram24c16 } from './nvram.js';
             this._disciplePagingEnabled = this._isDiscipleActive();
             // Opus Discovery paging flag: same machine restriction as the +D and
             // IF1 — it overlays $0000-$3FFF, which +2A/+3 paging already owns.
-            this._opusPagingEnabled = !divRom && !oliger &&
+            this._opusPagingEnabled = !divRom && !tsDisk &&
                 this.opusEnabled &&
                 this.memory.hasOpusRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5812,7 +5849,7 @@ import { Nvram24c16 } from './nvram.js';
             // Real hardware managed it only with the A5 decoder patch (paging
             // becomes `port & 0x8022 == 0x0020`) plus ROM forced to page 1; we do
             // not offer that opt-in. See docs/peripherals.md.
-            this._didaktikPagingEnabled = !divRom && !oliger &&
+            this._didaktikPagingEnabled = !divRom && !tsDisk &&
                 this.didaktikEnabled &&
                 this.memory.hasDidaktikRom() &&
                 this._didaktikMachineOk();
@@ -7845,6 +7882,10 @@ import { Nvram24c16 } from './nvram.js';
             if (!this.profile.timexAy) {
                 throw new Error('DCK cartridges need a Timex TC2068 (Machine)');
             }
+            if (this._aercoOn) {
+                throw new Error('With the Aerco FD-68 connected the machine does not see a cartridge: ' +
+                    'its RAM takes the whole DOCK bank. Switch it off first (Machines, Disk interfaces)');
+            }
             const blocks = parseDck(new Uint8Array(data));
             const dock = new Array(8).fill(null), exrom = new Array(8).fill(null);
             for (const blk of blocks) {
@@ -7867,6 +7908,11 @@ import { Nvram24c16 } from './nvram.js';
         }
 
         _applyTimexCartridge() {
+            if (this._aercoOn) {                    // its RAM is the whole DOCK bank
+                this.memory.timexDock = this.aerco.dock;
+                this.memory.timexExrom = null;
+                return;
+            }
             const c = this.profile.timexAy ? this.timexCartridge : null;
             this.memory.timexDock = c ? c.dock : null;
             this.memory.timexExrom = c && c.exrom.some(Boolean) ? c.exrom : null;
@@ -7904,6 +7950,9 @@ import { Nvram24c16 } from './nvram.js';
             if (this._oligerOn && (isImg || (found && found.id === 'oliger'))) {
                 return this.loadOligerImage(bytes, fileName, driveIndex);
             }
+            if (this._aercoOn && (found ? found.id === 'aerco' : isImg)) {
+                return this.loadAercoImage(bytes, fileName, driveIndex);
+            }
             if (found) {
                 throw new Error(`${fileName || 'This disk'} is a disk of the ${found.name} interface. ` +
                     'It needs a TC2068 with that interface on (Settings \u2192 Machines \u2192 Disk interfaces)');
@@ -7933,6 +7982,33 @@ import { Nvram24c16 } from './nvram.js';
             return {
                 diskInserted: true, diskType: 'oliger', diskName: fileName,
                 fileCount: files.length, _driveIndex: drive, needsMachineSwitch: false
+            };
+        }
+
+        /** An Aerco FD-68 disk (its DOS or RP/M) into one of its four drives */
+        loadAercoImage(data, fileName, driveIndex = 0) {
+            let bytes = new Uint8Array(data);
+            const known = AercoLoader.geometry(bytes), geometry = known || guessRaw512Geometry(bytes.length);
+            if (!geometry) throw new Error(`${fileName}: ${bytes.length} bytes is not a disk of 5K tracks`);
+            const { tracks, sides, sequential } = geometry;
+            const rpm = AercoLoader.isRpm(bytes) || (!known && AercoLoader.looksRpm(bytes));
+            if (sequential) bytes = AercoLoader.interleave(bytes, tracks);
+            const drive = driveIndex & 3;
+            const files = rpm ? AercoLoader.rpmFiles(bytes) : AercoLoader.listFiles(bytes);
+            const disk = new RawDisk(bytes, { tracks, sides, ...(rpm ? AercoLoader.RPM_SECTORS : {}) });
+            this.aerco.fdc.insertDisk(drive, disk, fileName);
+            // Saved with its sides in the order they came in, unless it has grown since
+            this.loadedAercoDisks[drive] = {
+                name: fileName,
+                get data() {
+                    return sequential && disk.tracks === tracks ? AercoLoader.interleave(disk.data, tracks, true) : disk.data;
+                },
+            };
+            this.loadedAercoDiskFiles[drive] = files;
+            return {
+                diskInserted: true, diskType: 'aerco', diskName: fileName, fileCount: files.length,
+                bootable: AercoLoader.isRpm(bytes), needsRom: !rpm && !this.aerco.hasOwnRom,
+                _driveIndex: drive, needsMachineSwitch: false
             };
         }
 
@@ -8906,6 +8982,18 @@ import { Nvram24c16 } from './nvram.js';
                 if (!entry || !disk) return;
                 add({
                     id: `oliger${i}`, group: 'Oliger', label: `Oliger ${i}`,
+                    name: entry.name, filename: base(entry.name, 'disk') + '.img', ext: 'img',
+                    modified: disk.modified, note: '',
+                    getData: () => entry.data,
+                });
+            });
+
+            // --- Aerco FD-68: four drives, A-D ----------------------------
+            this.aerco.fdc.drives.forEach(({ disk }, i) => {
+                const entry = this.loadedAercoDisks[i], letter = String.fromCharCode(65 + i);
+                if (!entry || !disk) return;
+                add({
+                    id: `aerco${i}`, group: 'Aerco FD-68', label: `Aerco ${letter}`,
                     name: entry.name, filename: base(entry.name, 'disk') + '.img', ext: 'img',
                     modified: disk.modified, note: '',
                     getData: () => entry.data,

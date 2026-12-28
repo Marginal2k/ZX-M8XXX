@@ -478,6 +478,12 @@ Writing has units of its own: several sectors in one command, a first byte that 
 
 With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT /`, `LOAD /"prog"`, and 6000 bytes of `CODE` compared one by one, on a 42 x 2 and an 80 x 1 disk. It counts SAFE's read commands against its Force Interrupts: **SAFE retries quietly**, so a timing fault shows there and nowhere on the screen (a sector end one byte too early did). `SAVE /`, `ERASE /`, `MOVE /` (a file, and a whole disk) and `FORMAT /` are checked on the image's bytes, the saved `.img` is loaded again, and SAFE's own blank disk is compared with the Blank button's. Everything is written to copies in memory. Real disks from `headless/oliger/disk/` are skipped when absent.
 
+## `tests/aerco-test.html`
+
+**The Aerco FD-68.** The units need no files: our loader's bytes against its source assembled on the spot, `Wd1797` (side by command bit, Not Ready, one DRQ edge a byte, 1024-byte sectors), the board's decoding and latch, and both kinds of disk made in the suite.
+
+With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B.
+
 ## `tests/kempdisc-test.html`
 
 **The Kempston Disc Interface and the K-DOS file system.** 34 asserts, none of which needs a ROM — which is the whole point of how this suite ended up shaped the way it is.

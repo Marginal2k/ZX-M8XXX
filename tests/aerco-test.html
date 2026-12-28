@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Aerco FD-68 Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>Aerco FD-68 Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // Aerco FD-68 (core/aerco.js): the WD1797, the board, our loader in the
+        // place of its EPROM, the disks, and RP/M itself if its disk is here.
+        import { Aerco } from '../core/aerco.js';
+        import { aercoBootRom, AERCO_BOOT_SOURCE } from '../core/aerco-boot.js';
+        import { Wd1797 } from '../core/wd1770.js';
+        import { RawDisk, detectRaw512 } from '../core/loaders/disk-raw512.js';
+        import { AercoLoader } from '../core/loaders/disk-aerco.js';
+        import { Assembler } from '../sjasmplus/assembler.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+
+        const REV = 698880, BYTE = REV / 6250, TRACK = 5120;
+
+        /** An Aerco DOS disk: one file with a header on each side, one of type 4 without */
+        function makeDosDisk() {
+            const d = new Uint8Array(80 * TRACK);
+            const put = (at, s) => { for (let i = 0; i < s.length; i++) d[at + i] = s.charCodeAt(i); };
+            d.set([0x18, 0x0E, 0x54, 1, 2, 3], 0); put(6, 'TESTDISK'); d.set([0xC3, 0x39, 0x35], 16);
+            const file = (i, type, name, length, start, tracks) => {
+                const at = 0x220 + i * 32;
+                d[at] = type; put(at + 1, name);
+                d.set([length & 255, length >> 8, start & 255, start >> 8, 0, 0, ...tracks], at + 11);
+                if (type === 4) return;
+                const first = ((tracks[0] & 127) * 2 + (tracks[0] >> 7)) * TRACK;
+                d.set(d.subarray(at, at + 17), first);
+            };
+            file(0, 0, 'boot', 300, 10, [1]);
+            file(1, 3, 'code', 6000, 0x9000, [2, 0x82]);
+            file(2, 4, 'data', 0, 0, [3]);
+            file(3, 3, 'side1', 100, 0x8000, [0x85]);
+            d.fill(0xE5, 0x400, TRACK);
+            return d;
+        }
+
+        // The boot code of an RP/M disk made here: it reads track 1, side 1 through
+        // the loader, then writes sector 2 of it from other data, DRQ on /NMI
+        const BOOT_CODE = `
+        org $3410
+        db $18, $0E, "R", 1, 2, 3, "TESTRPM   "
+        di
+        ld bc, 1000
+        call $35A5
+        ld a, 1
+        ld ($3FEB), a
+        ld bc, $0101
+        ld hl, $8000
+        call $355C
+        ld ($A000), hl
+        ld hl, $0067
+        inc (hl)            ; INI becomes OUTI
+        ld bc, $F2DF
+        ld a, 2
+        out (c), a
+        ld hl, $8000
+        ld bc, $F0DF
+        ld a, $AA
+        out (c), a
+        ld b, $F4
+wait:   ld a, $F0
+        in a, ($DF)
+        and 1
+        jr nz, wait
+        ld ($A002), hl
+        ld b, $F0
+        in a, (c)
+        ld ($A004), a
+        ld a, $5A
+        ld ($A005), a
+        jr $
+`;
+        const asm = (src) => { const r = Assembler.assemble(src); if (!r.success) throw new Error('assembler'); return Uint8Array.from(r.output); };
+        function makeRpmDisk() {
+            const d = new Uint8Array(80 * TRACK).fill(0xE5);
+            d.set(asm(BOOT_CODE), 0);
+            for (let i = 0; i < TRACK; i++) d[3 * TRACK + i] = (i * 7 + (i >> 8)) & 0xFF;
+            const at = 4 * TRACK;
+            d.set([0, ...[...'HELLO   COM'].map(c => c.charCodeAt(0)), 0, 0, 0, 3, 2], at);
+            d.fill(0, at + 17, at + 32);
+            return d;
+        }
+
+        function fdcWith(data, options) {
+            const fdc = new Wd1797(), c = { t: 0 };
+            fdc.setRotationClock(() => c.t, () => REV);
+            fdc.reset();
+            fdc.insertDisk(0, new RawDisk(data, { tracks: 40, sides: 2, ...options }));
+            fdc.select(1, 0);
+            const until = (cond, max = 8 * REV) => {
+                const from = c.t;
+                while (!cond(fdc.read(0))) { c.t += 50; if (c.t - from > max) return null; }
+                return (c.t - from) / REV;
+            };
+            return { fdc, c, until };
+        }
+
+        function units() {
+            section('our loader');
+            const rom = aercoBootRom(), made = asm(AERCO_BOOT_SOURCE);
+            assert(rom.length === 8192 && made.length <= 8192 && rom.every((b, i) => b === (made[i] || 0)), 'its bytes are its source assembled');
+
+            section('WD1797');
+            const data = new Uint8Array(80 * TRACK).map((_, i) => (i * 11 + (i >> 8) + (i >> 13)) & 0xFF);
+            {
+                const { fdc, c, until } = fdcWith(data);
+                assert(fdc.read(0) & 0x80, 'no motor: Not Ready');
+                fdc.write(0, 0x88);
+                assert(fdc.read(0) === 0x80, 'and a read command ends at once', fdc.read(0).toString(16));
+                fdc.setMotor(true);
+                fdc.write(3, 5); fdc.write(0, 0x18);
+                const seek = until(s => !(s & 1));
+                assert(fdc.track === 5 && Math.abs(seek - 5 * 6 / 200) < 0.01 && !(fdc.read(0) & 0x80), 'a seek has no spin-up: five 6 ms steps', String(seek));
+                const sector = (cmd, n) => {
+                    fdc.write(2, n); fdc.write(0, cmd);
+                    const out = []; let nmis = 0;
+                    for (let i = 0; i < 1e6 && fdc.busy; i++) { c.t += 40; if (fdc.drqRose()) { nmis++; out.push(fdc.read(3)); } fdc.read(0); }
+                    return { out, nmis };
+                };
+                for (const side of [0, 1]) {
+                    const { out, nmis } = sector(side ? 0x8A : 0x88, 3), at = (10 + side) * TRACK + 1024;
+                    assert(nmis === 512 && out.every((b, i) => b === data[at + i]), `bit 1 of the command is the side: ${side}, 512 bytes, DRQ rose 512 times`, String(nmis));
+                }
+                c.t += 30 * REV;
+                assert(!(fdc.read(0) & 0x80), 'the chip does not stop the motor by itself');
+            }
+            {
+                const { fdc, c } = fdcWith(data.slice(), AercoLoader.RPM_SECTORS);
+                fdc.setMotor(true);
+                fdc.write(2, 5); fdc.write(0, 0x88);
+                let n = 0, bad = 0;
+                while (fdc.busy) { c.t += 40; if (fdc.drqRose()) { if (fdc.read(3) !== data[4096 + n]) bad++; n++; } fdc.read(0); }
+                assert(n === 1024 && !bad, 'RP/M: sector 5 of 5, 1024 bytes');
+                fdc.write(0, 0xF0);
+                assert(!fdc.drqRose(), 'Write Track asks for its first byte a moment after the command');
+                c.t += BYTE + 1;
+                assert(fdc.drqRose() && !fdc.drqRose(), 'then DRQ rises, once');
+            }
+
+            section('the board');
+            const a = new Aerco();
+            assert(a.latch === 0 && !a.dock[0].writable && a.dock[0].data[1] === 1 && a.dock[7].writable, 'reset: the EPROM (an LROS) below, RAM in the other seven chunks');
+            a.dock[1].data[5] = 77;
+            assert(a.portOut(0xECDF, 0xA2) && a.dock[0].writable && a.fdc.selected === 2 && a.fdc.motor && a.fdc.density, 'latch $A2: RAM below, drive B, motor on, MFM');
+            assert(a.portOut(0xEDDF, 0x40) && !a.dock[0].writable && !a.fdc.density, 'A8 and A9 do not matter to the latch');
+            assert(!a.portOut(0xFFFE, 0) && !a.portOut(0x00F4, 0) && a.portIn(0xF4DF) === null && !a.portOut(0xF4DF, 0), 'the ULA, the SCLD and $F4DF are not its ports');
+            a.portOut(0xF1DF, 33);
+            assert(a.portIn(0xF1DF) === 33 && a.fdc.track === 33, '$F1DF is the track register');
+            assert(a.portIn(0xECDF) === 0xFF && a.latch === 0xFF, 'reading the latch sets all its bits');
+            a.reset();
+            assert(a.latch === 0 && a.ram[8192 + 5] === 77, 'a reset clears the latch, not the RAM');
+            let threw = false;
+            try { a.loadRom(new Uint8Array(4096)); } catch (e) { threw = true; }
+            assert(threw && !a.hasOwnRom, 'an EPROM that is not 8KB is refused');
+
+            section('disks');
+            const dos = makeDosDisk(), files = AercoLoader.listFiles(dos);
+            assert(files.length === 4 && files[0].autostart === 10 && files[1].typeName === 'CODE' && files[1].startAddr === 0x9000 &&
+                AercoLoader.diskName(dos) === 'TESTDISK', 'DOS: the catalogue, unused E5 entries left out', files.map(f => f.name).join());
+            const found = detectRaw512(dos);
+            assert(found && found.id === 'aerco' && found.geometry.sectorsPerTrack === undefined && !found.geometry.sequential, 'recognised: 10 x 512, sides in turn');
+            const apart = AercoLoader.interleave(dos, 40, true), g = AercoLoader.geometry(apart);
+            assert(g.sequential && AercoLoader.interleave(apart, 40).every((b, i) => b === dos[i]), 'side 0 whole and then side 1: told by the files\' names, and put in turn');
+            assert(AercoLoader.geometry(dos.subarray(0, 204800)).sides === 1, '204800 bytes: one side');
+            const rpm = makeRpmDisk(), rg = AercoLoader.geometry(rpm);
+            assert(rg.sectorsPerTrack === 5 && rg.bytesPerSector === 1024 && AercoLoader.listFiles(rpm)[0].name === 'HELLO.COM' &&
+                AercoLoader.listFiles(rpm)[0].length === 384, 'RP/M: 5 x 1024, the CP/M directory');
+            const blank = AercoLoader.createBlankRpm();
+            assert(AercoLoader.looksRpm(blank) && !AercoLoader.looksRpm(dos) && detectRaw512(blank) === null, 'a data disk has a CP/M directory, be it empty, and is nobody\'s by itself');
+            const disk = new RawDisk(new Uint8Array(2 * 80 * TRACK / 2), { tracks: 40, sides: 2 });
+            disk.formatTrack(0, 0, [1, 2, 3, 4, 5].map(sector => ({ sector, cylinder: 0, head: 0, data: new Uint8Array(1024).fill(sector) })));
+            assert(disk.sectorsPerTrack === 5 && disk.readSector(0, 0, 5)[1023] === 5 && !disk.readSector(0, 0, 6), 'a 10 x 512 disk formatted to 5 x 1024 becomes that');
+        }
+
+        async function runTests() {
+            units();
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            const sp = frame.contentWindow.spectrum;
+            const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'aercoEnabled'];
+            const was = FLAGS.map(f => sp[f]);
+            const keys = ['zxm8_aerco', 'zxm8_oliger'], stored = keys.map(k => localStorage.getItem(k));
+            const insert = (bytes, name, drive = 0) => sp.loadFile(new File([bytes], name), drive);
+            const peek = (a) => sp.memory.peek(a);
+            try {
+                section('the machine');
+                await zx.ready({ machine: '48k' });
+                zx.pause();
+                for (const f of FLAGS) sp[f] = false;
+                sp.updateBetaDiskPagingFlag();
+                let msg = '';
+                try { await insert(makeDosDisk(), 'a.img'); } catch (e) { msg = e.message; }
+                assert(/Aerco/.test(msg) && /TC2068/.test(msg), 'an Aerco disk with no Aerco says what it needs', msg);
+                sp.aercoEnabled = true;
+                sp.updateBetaDiskPagingFlag();
+                assert(!sp._aercoOn, 'the interface is not offered on a 48K');
+
+                let up = true;
+                try { await zx.ready({ machine: 'tc2068' }); } catch (e) { up = false; }
+                if (!up || sp.machineType !== 'tc2068') { skip('the TC2068 ROM is not present'); return; }
+                zx.pause();
+                for (const f of FLAGS) sp[f] = false;
+                sp.memory.timexHsr = 0;
+                sp.aercoEnabled = sp.plusDEnabled = true;
+                sp.updateBetaDiskPagingFlag();
+                assert(sp._aercoOn && !sp._plusDPagingEnabled && !sp._isPlusDActive() && sp.memory.timexDock === sp.aerco.dock,
+                    'on: its RAM is the DOCK bank, and a +D stands aside');
+                sp.plusDEnabled = false;
+                sp.memory.timexHsr = 0x03;
+                sp.aerco._setLatch(0x80);
+                sp.memory.write(0x0066, 0xED); sp.memory.write(0x2005, 0x12);
+                assert(peek(0x0066) === 0xED && peek(0x2005) === 0x12, 'RAM in chunks 0 and 1 takes writes');
+                sp.aerco._setLatch(0);
+                const was0 = peek(0x0010);
+                sp.memory.write(0x0010, was0 ^ 0xFF);
+                assert(peek(0x0010) === was0, 'the EPROM does not');
+                sp.memory.timexHsr = 0;
+                const home = peek(0x0010);
+                sp.memory.write(0x0010, home ^ 0xFF);
+                assert(peek(0x0010) === home, 'nor does the HOME ROM');
+                msg = '';
+                try { sp.loadDCK(new Uint8Array(9), 'c.dck'); } catch (e) { msg = e.message; }
+                assert(/Aerco/.test(msg), 'a cartridge is refused while its RAM holds the DOCK', msg);
+
+                section('our loader on the TC2068');
+                const basic = () => sp.memory.timexHsr === 0 && sp.cpu.iff1 && sp.aerco.latch === 0x80 && sp.cpu.pc < 0x4000;
+                sp.reset();
+                await zx.runFrames(450);
+                assert(basic(), 'no disk: BASIC', sp.cpu.pc.toString(16) + ' latch ' + sp.aerco.latch.toString(16));
+                let r = await insert(makeDosDisk(), 'dos.img');
+                zx.pause();
+                assert(r.diskType === 'aerco' && r.needsRom && !r.bootable && r.fileCount === 4, 'a DOS disk goes in and says it needs the EPROM');
+                sp.reset();
+                await zx.runFrames(450);
+                assert(basic(), 'and ends in BASIC too');
+                const mine = makeRpmDisk(), before = mine.slice();
+                r = await insert(mine, 'mine.img');
+                zx.pause();
+                assert(r.bootable && !r.needsRom && r.fileCount === 1, 'a system disk made here goes in');
+                sp.reset();
+                for (let i = 0; i < 40 && peek(0xA005) !== 0x5A; i++) await zx.runFrames(10);
+                const word = (a) => peek(a) | peek(a + 1) << 8;
+                let bad = 0;
+                for (let i = 0; i < TRACK; i++) if (peek(0x8000 + i) !== before[3 * TRACK + i]) bad++;
+                assert(peek(0xA005) === 0x5A && word(0xA000) === 0x9400 && !bad, 'its boot code runs, and $355C reads a whole track of side 1 by NMI', bad + ' differ');
+                const now = sp.loadedAercoDisks[0].data;
+                assert(word(0xA002) === 0x8400 && !(peek(0xA004) & 0xDD) && now.subarray(3 * TRACK + 1024, 3 * TRACK + 2048).every((b, i) => b === before[3 * TRACK + i]) &&
+                    now.every((b, i) => b === before[i] || (i >= 3 * TRACK + 1024 && i < 3 * TRACK + 2048)),
+                    'it writes a sector by NMI: that one, and nothing else');
+                assert(sp.aerco.fdc.drives[0].disk.modified, 'the disk is marked as written');
+                r = await insert(AercoLoader.interleave(makeDosDisk(), 40, true), 'apart.img', 1);
+                zx.pause();
+                const sides = AercoLoader.interleave(makeDosDisk(), 40, true);
+                assert(sp.loadedAercoDisks[1].data.every((b, i) => b === sides[i]), 'a disk with its sides apart is saved the same way');
+
+                section('RP/M');
+                const res = await fetch('../headless/docs/aerco-images/aerco-rpm.img');
+                if (!res.ok) { skip('headless/docs/aerco-images/aerco-rpm.img not present'); return; }
+                const image = new Uint8Array(await res.arrayBuffer());
+                await insert(image, 'rpm.img');
+                await insert(AercoLoader.createBlankRpm(), 'b.img', 1);
+                zx.pause();
+                sp.reset();
+                await zx.runFrames(320);
+                assert(sp.memory.timexDec === 0x7E && sp.cpu.im === 2 && sp.aerco.ram[0] === 0xC3,
+                    'starts: 512-pixel screen, IM 2, a jump at 0');
+                const press = async (ks) => {
+                    for (const k of ks) sp.ula.keyDown(k); await zx.runFrames(5);
+                    for (const k of ks) sp.ula.keyUp(k); await zx.runFrames(4);
+                };
+                const SYM = { '=': 'l', ':': 'z', '.': 'm' };
+                const command = async (line, frames) => {
+                    for (const ch of line) await press(SYM[ch] ? ['SYM', SYM[ch]] : [ch === ' ' ? 'Space' : ch]);
+                    await press(['Enter']); await zx.runFrames(frames);
+                };
+                await command('rpmpip b:=ted.com', 1400);
+                const b = sp.loadedAercoDisks[1].data, ted = AercoLoader.rpmFiles(b)[0];
+                const at = 4 * TRACK + 0x92 * 2048;
+                assert(ted && ted.name === 'TED.COM' && ted.length === 16896 &&
+                    b.subarray(4 * TRACK + 4096, 4 * TRACK + 4096 + 16896).every((x, i) => x === image[at + i]),
+                    'RPMPIP copies TED.COM to drive B, 16896 bytes the same', ted && ted.name + ' ' + ted.length);
+            } finally {
+                FLAGS.forEach((f, i) => { sp[f] = was[i]; });
+                sp.updateBetaDiskPagingFlag();
+                keys.forEach((k, i) => { if (stored[i] === null) localStorage.removeItem(k); else localStorage.setItem(k, stored[i]); });
+            }
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>

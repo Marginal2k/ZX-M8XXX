@@ -56,6 +56,8 @@ export function initInputSettings({
     const kempdiscStatus = document.getElementById('kempdiscStatus');
     const chkOliger = document.getElementById('chkOliger');
     const oligerStatus = document.getElementById('oligerStatus');
+    const chkAerco = document.getElementById('chkAerco');
+    const aercoStatus = document.getElementById('aercoStatus');
     const beta48Status = document.getElementById('beta48Status');
     const btnBetaMagic = document.getElementById('btnBetaMagic');
     const chkPlusD = document.getElementById('chkPlusD');
@@ -82,7 +84,8 @@ export function initInputSettings({
         opus:     { rom: 'opus.rom',     span: 'opusRomName' },
         didaktik: { rom: 'didaktik.rom', span: 'didaktikRomName' },
         hcIf1:    { rom: 'hc-if1.rom',   span: 'hcIf1RomName' },
-        oliger:   { rom: 'jlo-safe265.rom', span: 'oligerRomName' }
+        oliger:   { rom: 'jlo-safe265.rom', span: 'oligerRomName' },
+        aerco:    { rom: 'aerco-fd68.rom', span: 'aercoRomName' }
     };
     // A ROM loaded by hand keeps the name of the file the user picked; one that
     // came from roms/ shows its canonical name, exactly as the machine rows do.
@@ -446,6 +449,7 @@ export function initInputSettings({
         updateBeta48Status();
         updateFdd3000Status();
         updateOligerStatus();
+        updateAercoStatus();
         const spectrum = getSpectrum();
         if (spectrum.profile.betaDiskDefault) {
             betaDiskStatus.textContent = '(always on for ' + spectrum.profile.name + ')';
@@ -1248,6 +1252,11 @@ export function initInputSettings({
         const sp = getSpectrum();
         sp.oligerEnabled = chkOliger.checked;
         storageSet('zxm8_oliger', chkOliger.checked);
+        if (chkOliger.checked && sp.aercoEnabled) {        // one or the other: the same ports
+            sp.aercoEnabled = false;
+            storageSet('zxm8_aerco', false);
+            updateAercoStatus();
+        }
         await applyOliger();
         if (chkOliger.checked && !sp._oligerOn) {
             showMessage('Oliger: ' + oligerStatus.textContent, 'error');
@@ -1273,6 +1282,68 @@ export function initInputSettings({
         setIfaceRomName('oliger', file.name);
         await applyOliger();
         showMessage('JLO SAFE ROM loaded');
+    });
+
+    // ---- Aerco FD-68 (core/aerco.js) ----
+    function updateAercoStatus() {
+        const sp = getSpectrum();
+        chkAerco.checked = !!sp.aercoEnabled;
+        updateIfaceRomName('aerco');
+        aercoStatus.textContent = !sp.profile.timexAy ? 'TC2068 only'
+            : !sp._aercoOn ? ''
+            : sp.aerco.hasOwnRom ? 'the other disk interfaces are off meanwhile'
+            : 'no EPROM: only RP/M disks start. The other disk interfaces are off meanwhile';
+    }
+
+    async function applyAerco() {
+        const sp = getSpectrum();
+        if (sp.aercoEnabled) {
+            await fetchRomIfMissing('aerco-fd68.rom');
+            const rom = romData['aerco-fd68.rom'];
+            try { if (rom) sp.aerco.loadRom(new Uint8Array(rom)); }
+            catch (err) { showMessage(err.message, 'error'); }
+        }
+        const was = sp._aercoOn;
+        sp.updateBetaDiskPagingFlag();
+        updateAercoStatus();
+        notifyDiskSystems();
+        if (sp._aercoOn || was) sp.reset();
+    }
+
+    chkAerco.addEventListener('change', async () => {
+        const sp = getSpectrum();
+        sp.aercoEnabled = chkAerco.checked;
+        storageSet('zxm8_aerco', chkAerco.checked);
+        if (chkAerco.checked && sp.oligerEnabled) {        // one or the other: the same ports
+            sp.oligerEnabled = false;
+            storageSet('zxm8_oliger', false);
+        }
+        await applyAerco();
+        updateOligerStatus();
+        if (chkAerco.checked && !sp._aercoOn) {
+            showMessage('Aerco FD-68: ' + aercoStatus.textContent, 'error');
+        } else {
+            showMessage(chkAerco.checked ? 'Aerco FD-68 on (machine reset)' : 'Aerco FD-68 off');
+        }
+    });
+
+    document.getElementById('btnLoadAercoRom').addEventListener('click', () => {
+        document.getElementById('romAercoInput').click();
+    });
+
+    document.getElementById('romAercoInput').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        const data = await file.arrayBuffer();
+        if (data.byteLength !== 8192) {
+            showMessage('Aerco FD-68 EPROM must be 8KB, got ' + data.byteLength + ' bytes', 'error');
+            return;
+        }
+        romData['aerco-fd68.rom'] = data;
+        setIfaceRomName('aerco', file.name);
+        await applyAerco();
+        showMessage('Aerco FD-68 EPROM loaded');
     });
 
     chkDidaktik.addEventListener('change', () => {
