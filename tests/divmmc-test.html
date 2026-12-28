@@ -378,7 +378,28 @@
             if (!sp) { skip('no roms/48.rom'); return; }
             sp.divmmcEnabled = true;
             sp.updateBetaDiskPagingFlag();
-            assert(!sp._divmmcOn, 'switched on without a ROM it is not there');
+            assert(sp._divmmcOn && !sp._divmmcRom, 'switched on without a ROM: an SD card controller');
+            const talks = (m) => {
+                m.divmmc.card.insert(image(64), 'c');
+                m.portWrite(0x00E7, 0xFE); [0x40, 0, 0, 0, 0, 0x95].forEach(b => m.portWrite(0x00EB, b));
+                m.portRead(0x00EB);
+                return m.portRead(0x00EB) === 1;
+            };
+            sp.reset(); frames(sp, 150);
+            assert(talks(sp) && sp.memory.read(0x5C37) === 0x3C && !sp.divmmc.active,
+                'no ROM: the 48K starts as usual, and the card answers');
+            sp.divmmc.portOut(0xE3, 0x82); sp.memory.write(0x2100, 0x42);
+            const paged = sp.memory.read(0x2100); sp.divmmc.portOut(0xE3, 0x02);
+            assert(paged === 0x42 && sp.memory.read(0x2100) !== 0x42, '  its RAM still pages in by CONMEM');
+            for (const t of ['pentagon', 'scorpion']) {
+                const b = new Spectrum(document.getElementById('c'), { machineType: t });
+                const tr = await get('../roms/trdos.rom');
+                if (!tr) { skip('no roms/trdos.rom'); break; }
+                b.memory.loadTrdosRom(tr); if (t === 'scorpion') b.memory.loadRom(tr, 3); b.betaDiskEnabled = b.plusDEnabled = b.divmmcEnabled = true;
+                b.updateBetaDiskPagingFlag();
+                assert(b._divmmcOn && b._betaDiskPagingEnabled && !b._plusDPagingEnabled && talks(b),
+                    `  ${t}: the Beta Disk stays, the +D (same ports) does not`);
+            }
             // Ours: from $0001 write to its RAM, clear A again and leave for $0002;
             // from $0039 (the 48K has pushed AF) back out of the interrupt
             const rom = new Uint8Array(8192);
@@ -388,7 +409,7 @@
             rom.set([0xC3, 0x02, 0x00], 0x1FF8);
             sp.divmmc.loadRom(rom);
             sp.updateBetaDiskPagingFlag();
-            assert(sp._divmmcOn && sp.memory.divmmcOn, 'with a ROM it is fitted');
+            assert(sp._divmmcRom && sp.memory.divmmcOn, 'with a ROM it is fitted');
             sp.reset();
             frames(sp, 150);
             assert(sp.divmmc.ram[0] === 0x5A, 'its ROM ran from the reset on');
@@ -415,7 +436,9 @@
             assert(!sp.memory.divmmcOn && sp.memory.read(0) === 0xF3, 'switched off, the ROM is the 48K\'s');
             const sc = new Spectrum(document.getElementById('c'), { machineType: 'scorpion' });
             sc.divmmc.loadRom(rom); sc.divmmcEnabled = true; sc.updateBetaDiskPagingFlag();
-            assert(!sc._divmmcOn, 'not on a Scorpion');
+            assert(!sc._divmmcOn, 'esxDOS: not on a Scorpion');
+            sc.divmmcSdOnly = true; sc.updateBetaDiskPagingFlag();
+            assert(sc._divmmcOn && !sc._divmmcRom, 'SD cards only, the ROM left out: there too');
         }
 
         async function esxdos() {

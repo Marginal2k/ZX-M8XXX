@@ -1367,7 +1367,7 @@ import { xorChecksum } from './common.js';
                 if (!this.tapeLoader || this.tapeLoader.getBlockCount() === 0 || !this.tapeLoader.hasMoreBlocks()) {
                     // A DivMMC takes over at $0562 for a tape it plays itself
                     // (esxDOS's .tapein), so with one the ROM has to get there
-                    if (this.memory.divmmcOn) return false;
+                    if (this.memory.divmmcOn && this.memory.divmmc.autoMap) return false;
                     this.cpu.f &= ~0x01;  // Clear carry = error
                     this.returnFromTrap();
                     return true;
@@ -1457,7 +1457,7 @@ import { xorChecksum } from './common.js';
             // Only with the 48K BASIC ROM at $0000 (see LD-BYTES)
             if (!basicRomIn(this.memory)) return false;
             // esxDOS's .tapeout takes a SAVE at $04C6, further into this routine
-            if (this.memory.divmmcOn) return false;
+            if (this.memory.divmmcOn && this.memory.divmmc.autoMap) return false;
             // Don't trap under TR-DOS, or with another interface's ROM paged in
             // over the bottom of the address space (see LD-BYTES)
             if (this.memory.trdosActive) return false;

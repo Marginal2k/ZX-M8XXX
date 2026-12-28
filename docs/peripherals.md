@@ -587,16 +587,17 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 
 ## SD cards: DivMMC (esxDOS) and Z-Controller
 
-`core/divmmc.js` (the board), `core/sdcard.js` (the card), `core/fat-image.js` (a card made of files). **Settings → Machines → Disk interfaces**. The DivMMC's ROM is `ESXMMC.BIN` of the esxDOS archive (8KB); it is not shipped here, since esxDOS states no licence. As `roms/esxmmc.bin` it loads by itself.
+`core/divmmc.js` (the board), `core/sdcard.js` (the card), `core/fat-image.js` (a card made of files). The interfaces are in **Settings → Machines → Disk interfaces**, the cards in **Settings → Drive**. The DivMMC's ROM is `ESXMMC.BIN` of the esxDOS archive (8KB); it is not shipped here, since esxDOS states no licence. As `roms/esxmmc.bin` it loads by itself.
 
 - **Ports** (low byte only): `$E3` write: bit 7 CONMEM, bit 6 MAPRAM, bits 5-0 the 8KB bank at `$2000` (512KB); `$E7` write: card select, active low, bit 0 the first card, bit 1 the second (esxDOS: `hd0`, `hd1`); `$EB`: SPI data.
 - **Paging.** In after the opcode fetch from `$0000`, `$0008`, `$0038`, `$0066`, `$04C6`, `$0562`, and at once from `$3D00-$3DFF`; out after a fetch from `$1FF8-$1FFF`. `cpu.execute()` runs an instruction whole, so the board pages in before it and answers that one address with the machine's own byte. A reset clears MAPRAM and keeps the RAM.
-- **Machines:** 48K, 128K, +2, +2A, +3, Pentagon, TC2048, TK, Gama. Not Scorpion / GMX, HC-2000 or TC2068.
-- **While it is on every other disk interface is off**, TR-DOS included: they share `$0000-$3FFF`, and esxDOS plays `.TRD` / `.SCL` itself.
+- **SD cards only.** The setting is off / esxDOS / SD cards only; without `esxmmc.bin` the second behaves as the third. Nothing pages in by itself, the machine starts as usual, and a program with a driver of its own uses `$E7` / `$EB`. `$E3` still pages, and MAPRAM turns the entry points on, as on a DivIDE. Any machine but one with the HC IF1 (`$E7`). Off meanwhile: only what shares the ports (+D, Interface 1, FDD 3000, Kempston Disc, Beta 48); the Beta 128, DISCiPLE, Opus and Didaktik stay. Tape traps work as usual.
+- **Machines, with esxDOS:** 48K, 128K, +2, +2A, +3, Pentagon, TC2048, TK, Gama. Not Scorpion / GMX, HC-2000 or TC2068.
+- **While esxDOS is on every other disk interface is off**, TR-DOS included: they share `$0000-$3FFF`, and esxDOS plays `.TRD` / `.SCL` itself.
 - **NMI** (Settings) opens esxDOS's file browser. It waits while the board is paged in.
 - **The card** is a whole image in memory: `.mmc`, `.img`, `.hdf` (past its RS-IDE header), or a ZIP with one. Up to 1GB it is an SDSC card (byte addresses), above that SDHC. Writes go to the memory copy: **Save** downloads it; closing the page loses it.
 - **Insert…** with ordinary files makes a FAT16 card of them: the esxDOS archive goes to the root and gives the ROM, any other ZIP gets a folder, long names become `NAME~1.EXT`.
-- **Tapes.** With the DivMMC on, the LOAD trap lets the ROM through when no tape is in the emulator, and SAVE is not trapped: `.tapein` and `.tapeout` work off the ROM routines at `$0562` and `$04C6`.
+- **Tapes.** With esxDOS on, the LOAD trap lets the ROM through when no tape is in the emulator, and SAVE is not trapped: `.tapein` and `.tapeout` work off the ROM routines at `$0562` and `$04C6`.
 - **State:** SZX carries the board's registers and the banks in use in a private `M8DM` chunk; the card is not in it. RZX playback ignores the board.
 - **Checked:** esxDOS 0.8.9 boots on 48K, 128K, +3 and Pentagon; `.ls`, `.mkdir`, `.tapein`, the NMI browser; The Sword of Ianna, Mystery City (TAP) and a TRD start off the card. `tests/divmmc-test.html`.
 - **Two slots**, `spectrum.sdCards`, shared by the DivMMC and the Z-Controller. Each has a select line of its own on a card, so they do not disturb each other on different slots.
