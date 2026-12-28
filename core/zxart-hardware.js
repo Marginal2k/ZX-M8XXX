@@ -128,7 +128,8 @@ export function resolveHardware(codes = [], fileName = '') {
     if (use('ts')) storage.zxm8_turboSound = 'true';
     if (use('tsfm')) { storage.zxm8_turboSound = 'true'; storage.zxm8_tsfm = 'true'; }
     // covoxgs is the Covox mode of the General Sound: the program sets it up
-    if (use('gs') | use('ngs') | use('covoxgs')) storage.zxm8_gs = 'true';
+    if (use('gs') | use('covoxgs')) storage.zxm8_gs = 'true';
+    if (use('ngs')) { storage.zxm8_gs = 'true'; storage.zxm8_gsModel = 'neogs'; }
     if (use('saa')) storage.zxm8_saa = 'true';
     if (use('dmausc')) storage.zxm8_dmaUsc = 'true';             // DMA Ultra Sound Card, ports #xx77
     if (use('covoxfb')) { storage.zxm8_dacType = 'covox'; storage.zxm8_covoxPort = 'FB'; }

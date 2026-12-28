@@ -407,9 +407,21 @@
                         </label>
                     </div>
                     <div class="settings-row">
-                        <label class="checkbox-label" title="General Sound: a Z80 at 12 MHz with its own ROM and RAM, four 8-bit DACs. Port $BB: command / status, $B3: data. ROMs: roms/gs104.rom, gs105a.rom, gs105b.rom (32KB).">
-                            <input type="checkbox" id="chkGs"> General Sound
+                        <label class="checkbox-label" title="General Sound: a Z80 at 12 MHz with its own ROM and RAM, four 8-bit DACs. Port $BB: command / status, $B3: data. ROMs: roms/gs104.rom, gs105a.rom, gs105b.rom (32KB). NeoGS: a Z80 at up to 24 MHz, eight channels and ZX DMA, with a 512KB ROM in roms/.">
+                            <input type="checkbox" id="chkGs"> GS
                         </label>
+                        <select id="selGsModel" style="margin-left: 6px;" title="The card: General Sound, or NeoGS with its ZX DMA (the Spectrum reads and writes the card's RAM through $0000-$3FFF). The NeoGS's SD card and MP3 chip are not emulated">
+                            <option value="gs">General Sound</option>
+                            <option value="neogs">NeoGS</option>
+                        </select>
+                        <select id="selNeogsRom" style="margin-left: 6px; display: none;" title="NeoGS ROM: the whole 512KB flash">
+                            <option value="neogs111.rom">ROM 1.11</option>
+                            <option value="neogs208.rom">neogs208.rom</option>
+                        </select>
+                        <select id="selNeogsRam" style="margin-left: 6px; display: none;" title="NeoGS RAM">
+                            <option value="2048">2MB</option>
+                            <option value="4096">4MB</option>
+                        </select>
                         <select id="selGsRom" style="margin-left: 6px;" title="General Sound ROM">
                             <option value="gs105b.rom">ROM 1.05b</option>
                             <option value="gs105a.rom">ROM 1.05a</option>

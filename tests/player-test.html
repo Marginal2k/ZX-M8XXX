@@ -109,6 +109,9 @@
             assert(h.machine === 'dgama' && h.spectrum.didaktikEnabled, 'didaktik80: the Gama with MDOS');
             h = resolveHardware(['pentagon128', 'covoxgs'], 'x.trd');
             assert(h.storage.zxm8_gs === 'true', 'covoxgs: the General Sound');
+            assert(!h.storage.zxm8_gsModel, 'and not a NeoGS');
+            h = resolveHardware(['pentagon128', 'gs', 'ngs'], 'x.trd');
+            assert(h.storage.zxm8_gs === 'true' && h.storage.zxm8_gsModel === 'neogs' && !h.unsupported.length, 'ngs: the NeoGS', JSON.stringify(h));
             h = resolveHardware(['zx128', 'midi'], 'game.tap');
             assert(h.midi && !h.unsupported.length, 'midi: MIDI out to the built-in synth');
             h = resolveHardware(['zx128+3'], 'game.dsk');

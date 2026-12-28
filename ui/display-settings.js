@@ -120,32 +120,51 @@ export function initDisplaySettings({ getSpectrum, showMessage, getHandleLoadRes
         const chkGs = document.getElementById('chkGs');
         const selGsRom = document.getElementById('selGsRom');
         const selGsRam = document.getElementById('selGsRam');
+        const selGsModel = document.getElementById('selGsModel');
+        const selNeogsRom = document.getElementById('selNeogsRom');
+        const selNeogsRam = document.getElementById('selNeogsRam');
+        const neogs = () => selGsModel.value === 'neogs';
+        function showGsModel() {
+            selGsRom.style.display = selGsRam.style.display = neogs() ? 'none' : '';
+            selNeogsRom.style.display = selNeogsRam.style.display = neogs() ? '' : 'none';
+        }
         const gsStatus = document.getElementById('gsStatus');
         async function applyGs(announce) {
             const sp = getSpectrum();
-            const on = chkGs.checked, file = selGsRom.value, ram = parseInt(selGsRam.value, 10);
+            const on = chkGs.checked, model = selGsModel.value;
+            const selRom = neogs() ? selNeogsRom : selGsRom, selRam = neogs() ? selNeogsRam : selGsRam;
+            const name = selGsModel.options[selGsModel.selectedIndex].text;
+            const file = selRom.value, ram = parseInt(selRam.value, 10);
+            showGsModel();
             let rom = null;
-            if (on && (!sp.gs.rom || sp.gsRomFile !== file)) {
+            if (on && (sp.gsModel !== model || !sp.gs.rom || sp.gsRomFile !== file)) {
                 try {
                     const r = await fetch('roms/' + file);
                     if (r.ok) rom = new Uint8Array(await r.arrayBuffer());
                 } catch (e) { /* reported below */ }
             }
             sp.gsRomFile = file;
-            try { sp.setGs(on, ram, rom); } catch (e) { gsStatus.textContent = e.message; return; }
-            storageSet('zxm8_gs', on); storageSet('zxm8_gsRom', file); storageSet('zxm8_gsRam', String(ram));
+            try { sp.setGs(on, ram, rom, model); } catch (e) { gsStatus.textContent = e.message; return; }
+            storageSet('zxm8_gs', on); storageSet('zxm8_gsModel', model);
+            storageSet(neogs() ? 'zxm8_neogsRom' : 'zxm8_gsRom', file);
+            storageSet(neogs() ? 'zxm8_neogsRam' : 'zxm8_gsRam', String(ram));
             gsStatus.textContent = on && !sp.gs.rom ? `(roms/${file} required)` : '';
-            if (announce) showMessage(on ? (sp.gs.rom ? `General Sound on (${selGsRam.options[selGsRam.selectedIndex].text}, ${file})` : `General Sound: roms/${file} not found`) : 'General Sound off');
+            if (announce) showMessage(on ? (sp.gs.rom ? `${name} on (${selRam.options[selRam.selectedIndex].text}, ${file})` : `${name}: roms/${file} not found`) : `${name} off`);
         }
         {
             const sp = getSpectrum();
             chkGs.checked = !!sp.gsOn;
-            selGsRom.value = sp.gsRomFile;
-            selGsRam.value = String(sp.gs.ramKB);
+            selGsModel.value = sp.gsModel;
+            // each card keeps its own ROM and RAM
+            selGsRom.value = storageGet('zxm8_gsRom') || 'gs105b.rom';
+            selGsRam.value = storageGet('zxm8_gsRam') || '512';
+            selNeogsRom.value = storageGet('zxm8_neogsRom') || 'neogs111.rom';
+            selNeogsRam.value = storageGet('zxm8_neogsRam') || '2048';
+            showGsModel();
             if (sp.gsOn) applyGs(false);
             chkGs.addEventListener('change', () => applyGs(true));
             selGsRom.addEventListener('change', () => applyGs(true));
-            selGsRam.addEventListener('change', () => applyGs(true));
+            for (const sel of [selGsRam, selGsModel, selNeogsRom, selNeogsRam]) sel.addEventListener('change', () => applyGs(true));
         }
         const chkTsfm = document.getElementById('chkTsfm');
         chkTsfm.checked = !!getSpectrum().tsfm;

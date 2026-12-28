@@ -185,6 +185,12 @@ import { getMachineBySzxId } from '../machines.js';
                         });
                     } else if (chunk.id === 'M8DM' && peripherals.setDivmmc) {
                         peripherals.setDivmmc(c);
+                    } else if (chunk.id === 'M8NG' && peripherals.setNeogs && c.length > 1) {
+                        try {
+                            peripherals.setNeogs(c[0] ? this.decompress(c.slice(1)) : c.slice(1));
+                        } catch (e) {
+                            // Nor must a corrupt sound card
+                        }
                     } else if (chunk.id === 'M8MP' && peripherals.setMedia && c.length) {
                         try {
                             peripherals.setMedia(JSON.parse(new TextDecoder().decode(c)));
@@ -444,6 +450,16 @@ import { getMachineBySzxId } from '../machines.js';
 
             // Private: the DivMMC's paging and the RAM banks in use (DivMmc.getState).
             if (peripherals && peripherals.divmmc) chunks.push(this.makeChunk('M8DM', peripherals.divmmc));
+
+            // Private: the NeoGS, its Z80 and RAM (NeoGS.getState). Byte 0: 1 = deflated.
+            if (peripherals && peripherals.neogs) {
+                const packed = typeof pako !== 'undefined';
+                const body = packed ? pako.deflate(peripherals.neogs) : peripherals.neogs;
+                const d = new Uint8Array(1 + body.length);
+                d[0] = packed ? 1 : 0;
+                d.set(body, 1);
+                chunks.push(this.makeChunk('M8NG', d));
+            }
 
             // Private: ULAplus palette and mode (see note above).
             if (peripherals && peripherals.ulaPlus && peripherals.ulaPlus.palette) {

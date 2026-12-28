@@ -80,6 +80,7 @@ import { parseDck, DCK_BANK_DOCK, DCK_BANK_EXROM } from './timex.js';
 import { UartDecoder, MidiAssembler, MIDI_BAUD, MIDI_TX_BIT } from './midi.js';
 import { SAA1099, SAA_CLOCK } from './saa1099.js';
 import { GeneralSound } from './gs.js';
+import { NeoGS } from './neogs.js';
 import { DmaUsc } from './dma-usc.js';
 import { DivMmc } from './divmmc.js';
 import { SdCard } from './sdcard.js';
@@ -294,9 +295,33 @@ import { Nvram24c16 } from './nvram.js';
             this.saaChanges = [];
             // General Sound (core/gs.js): its own Z80 at 12 MHz, ports $BB/$B3.
             // The ROM (gs104 / gs105a / gs105b) is loaded by the UI.
-            this.gs = new GeneralSound(parseInt(storageGet('zxm8_gsRam') || '512', 10));
+            // Or a NeoGS (core/neogs.js), which takes the same place and has the
+            // same interface; the card not chosen is made only when it is.
+            this.gsModel = storageGet('zxm8_gsModel') === 'neogs' ? 'neogs' : 'gs';
+            this._gsCards = {};
+            this.gs = this._gsCard(this.gsModel);
             this.gsOn = storageGet('zxm8_gs') === 'true';
-            this.gsRomFile = storageGet('zxm8_gsRom') || 'gs105b.rom';
+            this.gsRomFile = this.gsModel === 'neogs' ? storageGet('zxm8_neogsRom') || 'neogs111.rom'
+                : storageGet('zxm8_gsRom') || 'gs105b.rom';
+            // What the CPU reads and writes while the NeoGS may be using its
+            // DMA: $0000-$3FFF goes through the card. Only the CPU's accesses
+            // do; the debugger reads this.memory and moves no DMA address.
+            this._neoMemory = {
+                read: (addr) => {
+                    if (addr < 0x4000) {
+                        const v = this.gs.hostRead(this.cpu, this._neoRomPaged(addr));
+                        if (v >= 0) {
+                            if (this.memory.onRead) this.memory.onRead(addr, v);
+                            return v;
+                        }
+                    }
+                    return this.memory.read(addr);
+                },
+                write: (addr, val) => {
+                    if (addr < 0x4000) this.gs.hostWrite(this.cpu, val);
+                    this.memory.write(addr, val);
+                },
+            };
             // 128 MIDI out (core/midi.js): AY R14 bit 2 at 31250 baud, decoded
             // into MIDI messages for onMidiMessage (Web MIDI in the UI)
             this.midiEnabled = false;
@@ -1715,10 +1740,12 @@ import { Nvram24c16 } from './nvram.js';
             // a Spectrum reset leaves it running, as Unreal does (GSReset=0),
             // so a program started after a reset finds it past its RAM test
             // (0.5 s on 128KB, 2.5 s on 512KB, 10 s on 2MB). Only its clock
-            // follows the Spectrum's frame again.
+            // follows the Spectrum's frame again. A NeoGS is reset with it
+            // (NeoGS.hostReset).
             if (this.gs) {
                 this.gs.specClock = this._gsSpecClock();
-                this.gs.t = 0; this.gs._ended = false; this.gs.changes = [];
+                if (this.gs.isNeo) { this.gs.hostReset(); this._neoWindow(); }
+                else { this.gs.t = 0; this.gs._ended = false; this.gs.changes = []; }
             }
             this._gamaMode = 0x9B; this._gamaPortC = 0;     // Didaktik Gama 8255: all inputs
             if (this.dacLevels) this.dacLevels.fill(0x80);
@@ -2336,13 +2363,50 @@ import { Nvram24c16 } from './nvram.js';
          */
         _fmMasterClock() { return this._gsSpecClock(); }
 
-        /** General Sound on or off, its RAM (128 / 512 / 2048 KB) and ROM data */
-        setGs(on, ramKB = this.gs.ramKB, romData = null) {
+        // The 'gs' or 'neogs' card, made the first time it is asked for
+        _gsCard(model) {
+            if (!this._gsCards[model]) {
+                this._gsCards[model] = model === 'neogs'
+                    ? new NeoGS(parseInt(storageGet('zxm8_neogsRam') || '2048', 10))
+                    : new GeneralSound(parseInt(storageGet('zxm8_gsRam') || '512', 10));
+            }
+            return this._gsCards[model];
+        }
+
+        // Is it ROM the Spectrum has at `addr`? A NeoGS answers reads only then
+        _neoRomPaged(addr) {
+            return !this.memory.divmmcOn && !this.memory.specialPagingMode && this.memory.isRomAt(addr);
+        }
+
+        // Is the next instruction the NeoGS's, run through its DMA? The ROM is
+        // hidden then, and the traps on its addresses must not go off: Elite's
+        // GS version runs 1.5KB of the card's code from $0000, over LD-BYTES.
+        _neoCode() {
+            return this.cpu.memory === this._neoMemory && this.cpu.pc < 0x4000 && this.gs.dmaRunning;
+        }
+
+        // Put the NeoGS between the CPU and $0000-$3FFF, or take it out
+        _neoWindow() {
+            const card = this.gsOn && this.gs.isNeo && this.gs.rom !== null && this.gs.watching();
+            const mem = card ? this._neoMemory : this.memory;
+            if (card) this.gs.hostMul = this._turboMul;
+            if (this.cpu.memory !== mem) this.cpu.memory = mem;
+        }
+
+        /**
+         * General Sound on or off, its RAM (128 / 512 / 2048 KB; a NeoGS 2048 /
+         * 4096), ROM data and model: 'gs' or 'neogs'
+         */
+        setGs(on, ramKB = null, romData = null, model = this.gsModel) {
             this.gsOn = !!on;
+            this.gsModel = model;
+            this.gs = this._gsCard(model);
+            if (ramKB === null) ramKB = this.gs.ramKB;
             if (ramKB !== this.gs.ramKB) this.gs.setRamSize(ramKB);
             if (romData) this.gs.loadRom(romData);
             this.gs.reset();
             this.gs.specClock = this._gsSpecClock();
+            this._neoWindow();
         }
 
         /** DMA Ultra Sound Card in or out (it starts cleared, all masked) */
@@ -2642,6 +2706,7 @@ import { Nvram24c16 } from './nvram.js';
                     // General Sound: $BB status, $B3 data from the GS
                     this.gs.syncTo(this.cpu.tStates);
                     result = this.gs.portIn(lowByte);
+                    if (this.gs.isNeo) this._neoWindow();
                 } else if (this.profile.gama80k && (lowByte === 0x7F || lowByte === 0x5F) && !this.memory.trdosActive) {
                     // Didaktik Gama 8255: control reads $FF (MHB8255), port C its latch
                     result = lowByte === 0x7F ? 0xFF : this._gamaPortC;
@@ -2990,8 +3055,11 @@ import { Nvram24c16 } from './nvram.js';
             // Z-Controller: $57 SPI, $77 card select
             if (this.zcontroller.portOut(lowByte, val)) return;
 
-            // CMOS clock: Gluk (Pentagon) and SMUC (Scorpion)
-            if (this.rtcEnabled) {
+            // CMOS clock: Gluk (Pentagon) and SMUC (Scorpion). Not a write to the
+            // General Sound: the Gluk decodes A15-A12 and A3 only, and OUT ($B3),A
+            // puts the data itself up there, so it would take every byte $Bx, $Dx
+            const gsPort = this.gsOn && this.gs.rom !== null && ((lowByte & 0xF7) === 0xB3 || lowByte === 0x33);
+            if (this.rtcEnabled && !gsPort) {
                 if (this.profile.ulaProfile === 'pentagon') {
                     const g = port & 0xF008;            // A15-A12 and A3
                     if (g === 0xE000) this._glukOn = val & 0x80;      // #EFF7 (the P1024 has its bits too)
@@ -3015,10 +3083,11 @@ import { Nvram24c16 } from './nvram.js';
             // DAC (Covox / Specdrum / Soundrive): write-only, not exclusive
             if (this.dacType !== 'none') this._dacWrite(lowByte, val);
             // General Sound: $BB command, $B3 data to the GS, $33 control
-            if (this.gsOn && this.gs.rom && (lowByte & 0xF7) === 0xB3) {
+            if (gsPort && lowByte !== 0x33) {
                 this.gs.syncTo(this.cpu.tStates);
                 this.gs.portOut(lowByte, val);
-            } else if (this.gsOn && this.gs.rom && lowByte === 0x33) {
+                if (this.gs.isNeo) this._neoWindow();
+            } else if (gsPort) {
                 this.gs.syncTo(this.cpu.tStates);
                 this.gs.control(val);           // $33: bit 7 card reset, bit 6 NMI
             }
@@ -3409,6 +3478,7 @@ import { Nvram24c16 } from './nvram.js';
             this._saaFlush();
             this._fmFlush();
             if (this.gsOn) this.gs.beginFrame(tstatesPerFrame);
+            this._neoWindow();
 
             // Start new frame for tape player (reset edge transitions)
             if (this.tapePlayer.isPlaying()) {
@@ -3558,9 +3628,10 @@ import { Nvram24c16 } from './nvram.js';
                     this._bpTStatesResetPending = true;
                     return;
                 }
-                if (tapeTrapsEnabled && this.tapeTrap.checkTrap()) continue;
-                if (tapeTrapsEnabled && this.tapeSaveTrap.checkTrap()) continue;
-                if (trdosTrapEnabled && this.trdosTrap.checkTrap()) continue;
+                const romCode = !this._neoCode();
+                if (romCode && tapeTrapsEnabled && this.tapeTrap.checkTrap()) continue;
+                if (romCode && tapeTrapsEnabled && this.tapeSaveTrap.checkTrap()) continue;
+                if (romCode && trdosTrapEnabled && this.trdosTrap.checkTrap()) continue;
 
                 // Apply ULA contention per-line for 48K and 128K
                 if (contentionEnabled) {
@@ -4146,6 +4217,7 @@ import { Nvram24c16 } from './nvram.js';
             this._saaFlush();
             this._fmFlush();
             if (this.gsOn) this.gs.beginFrame(tstatesPerFrame);
+            this._neoWindow();
 
             // Start new frame for tape player (reset edge transitions)
             if (this.tapePlayer.isPlaying()) {
@@ -4241,7 +4313,7 @@ import { Nvram24c16 } from './nvram.js';
                 if (this._fdd3000PagingEnabled && !this.memory.fdd3000Active &&
                     (this.cpu.pc === 0x0000 || this.cpu.pc === 0x0008)) this.memory.fdd3000Active = true;
                 // Tape traps still active for test loading
-                const _traps = this.tapeTrapsEnabled && (!this.profile.noRomTraps || !!this.profile.exromTapeTraps);
+                const _traps = this.tapeTrapsEnabled && !this._neoCode() && (!this.profile.noRomTraps || !!this.profile.exromTapeTraps);
                 if (_traps && this.tapeTrap.checkTrap()) continue;
                 if (_traps && this.tapeSaveTrap.checkTrap()) continue;
                 if (_traps && !this.profile.noRomTraps && this.trdosTrap.checkTrap()) continue;
@@ -9325,6 +9397,7 @@ import { Nvram24c16 } from './nvram.js';
                 };
             }
             if (this._divmmcOn) p.divmmc = this.divmmc.getState();
+            if (this.gsOn && this.gs.isNeo && this.gs.rom) p.neogs = this.gs.getState();
             p.media = this._snapshotMedia();
             if (this.ula && this.ula.ulaplus) {
                 p.ulaPlus = {
@@ -9366,6 +9439,9 @@ import { Nvram24c16 } from './nvram.js';
                 };
             }
             if (this._divmmcOn) p.setDivmmc = (state) => self.divmmc.setState(state);
+            if (this.gsOn && this.gs.isNeo && this.gs.rom) {
+                p.setNeogs = (state) => { if (self.gs.setState(state)) self._neoWindow(); };
+            }
             p.setMedia = (state) => self._restoreMedia(state);
             if (this.ula && this.ula.ulaplus) {
                 const u = this.ula;

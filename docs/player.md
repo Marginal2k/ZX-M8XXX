@@ -119,8 +119,10 @@ to fit.
 - **Sound.**
   - `ay` on a 48K-class machine fits an AY.
   - `ts` is TurboSound, and `tsfm` is TurboSound FM.
-  - `gs` and `ngs` are General Sound (`roms/gs105b.rom`). So is `covoxgs`:
-    the program itself switches the GS into its Covox mode.
+  - `gs` is General Sound (`roms/gs105b.rom`). So is `covoxgs`: the program
+    itself switches the GS into its Covox mode.
+  - `ngs` is the NeoGS (`roms/neogs111.rom`, 512KB). Without that file the
+    General Sound takes its place, which has no ZX DMA.
   - `saa` is the SAA1099.
   - `dmausc` is the DMA Ultra Sound Card (WitchCraft): four DACs fed by an
     8237 DMA from memory, on ports #xx77.
