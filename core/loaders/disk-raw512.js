@@ -15,6 +15,7 @@
 import { OligerLoader } from './disk-oliger.js';
 
 export const RAW512_TRACK = 10 * 512;
+const MAX_TRACKS = 84;                      // as far as an 80-track drive's head goes
 
 export const RAW512_SYSTEMS = [
     { id: 'oliger', name: 'Oliger (JLO SAFE)', detect: (data) => OligerLoader.geometry(data) },
@@ -51,13 +52,76 @@ export class RawDisk {
         this.bytesPerSector = 512;
         this.firstSector = firstSector;
         this.skew = skew;           // places each track's sector 1 is behind the last one's
+        this.writeProtected = false;
+        this.modified = false;
+        this._missing = new Set();  // sectors a FORMAT left out, by their place in the dump
     }
+
+    _place(track, side, n) { return (track * this.step + side) * this.sectorsPerTrack + n; }
 
     /** Null where the disk, or a dump cut short, has no such sector */
     readSector(track, side, sector) {
         const n = sector - this.firstSector;
         if (track >= this.tracks || side >= this.sides || n < 0 || n >= this.sectorsPerTrack) return null;
-        const at = ((track * this.step + side) * this.sectorsPerTrack + n) * this.bytesPerSector;
-        return at + this.bytesPerSector <= this.data.length ? this.data.subarray(at, at + this.bytesPerSector) : null;
+        const place = this._place(track, side, n), at = place * this.bytesPerSector;
+        return at + this.bytesPerSector <= this.data.length && !this._missing.has(place)
+            ? this.data.subarray(at, at + this.bytesPerSector) : null;
+    }
+
+    writeSector(track, side, sector, bytes) {
+        const to = this.readSector(track, side, sector);
+        if (!to) return;
+        to.set(bytes);
+        this.modified = true;
+    }
+
+    /**
+     * A track laid down anew, `sectors` as parseTrackStream() gives them. The
+     * dump grows with it, by tracks or by the second side; what it cannot hold
+     * (another size or number of sectors) reads as not there.
+     */
+    formatTrack(track, side, sectors) {
+        if (track >= MAX_TRACKS) return;
+        const trackBytes = this.sectorsPerTrack * this.bytesPerSector;
+        if (side >= this.step) this._addSecondSide(trackBytes);
+        this.sides = Math.max(this.sides, side + 1);
+        this.tracks = Math.max(this.tracks, track + 1);
+        const size = (track + 1) * this.step * trackBytes;
+        if (this.data.length < size) {
+            const grown = new Uint8Array(size).fill(0xE5);
+            grown.set(this.data);
+            this.data = grown;
+        }
+        for (let n = 0; n < this.sectorsPerTrack; n++) {
+            const s = sectors.find(f => f.sector === n + this.firstSector && f.cylinder === track &&
+                f.data.length === this.bytesPerSector);
+            const place = this._place(track, side, n);
+            if (!s) { this._missing.add(place); continue; }
+            this._missing.delete(place);
+            this.data.set(s.data, place * this.bytesPerSector);
+        }
+        this.modified = true;
+    }
+
+    _addSecondSide(trackBytes) {
+        const wide = new Uint8Array(this.tracks * 2 * trackBytes).fill(0xE5);
+        const n = this.sectorsPerTrack;
+        for (let t = 0; t < this.tracks; t++) {
+            wide.set(this.data.subarray(t * trackBytes, (t + 1) * trackBytes), t * 2 * trackBytes);
+        }
+        this._missing = new Set([...this._missing].map(p => p + Math.floor(p / n) * n));
+        this.data = wide;
+        this.step = 2;
+    }
+
+    /** The dump to save; `sides` 1 leaves out the second side of a disk that has two */
+    image(sides = this.sides) {
+        if (sides === this.sides) return this.data;
+        const trackBytes = this.sectorsPerTrack * this.bytesPerSector;
+        const out = new Uint8Array(this.tracks * trackBytes);
+        for (let t = 0; t < this.tracks; t++) {
+            out.set(this.data.subarray(t * 2 * trackBytes, (t * 2 + 1) * trackBytes), t * trackBytes);
+        }
+        return out;
     }
 }

@@ -474,7 +474,9 @@ One assert is there because esxDOS hung on it: it lets go of chip select between
 
 **The Oliger 2068 disk interface.** The units need no files: `Wd1770` against a clock the test turns itself (spin-up, step times, a whole track in one command, the sector register moving after the CRC with BUSY still on, Record Not Found, Lost Data, no index without a disk, two drives stepping together), board B's paging over every fetch address, and the catalogue and geometry on disks made in the suite.
 
-With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT /`, `LOAD /"prog"`, and 6000 bytes of `CODE` compared one by one, on a 42 x 2 and an 80 x 1 disk. It counts SAFE's read commands against its Force Interrupts: **SAFE retries quietly**, so a timing fault shows there and nowhere on the screen (a sector end one byte too early did). Real disks from `headless/oliger/disk/` are skipped when absent.
+Writing has units of its own: several sectors in one command, a first byte that never comes (nothing written), bytes that stop coming (zeros), Write Track with 9, 10 and other-sized sectors, and a dump that grows.
+
+With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT /`, `LOAD /"prog"`, and 6000 bytes of `CODE` compared one by one, on a 42 x 2 and an 80 x 1 disk. It counts SAFE's read commands against its Force Interrupts: **SAFE retries quietly**, so a timing fault shows there and nowhere on the screen (a sector end one byte too early did). `SAVE /`, `ERASE /`, `MOVE /` (a file, and a whole disk) and `FORMAT /` are checked on the image's bytes, the saved `.img` is loaded again, and SAFE's own blank disk is compared with the Blank button's. Everything is written to copies in memory. Real disks from `headless/oliger/disk/` are skipped when absent.
 
 ## `tests/kempdisc-test.html`
 
