@@ -184,6 +184,12 @@
                 const r = await play('url=headless/gs/SeaDragon.scl&hw=pentagon128,gs&boot5=none', 1500);
                 assert(r && r.s.machineType === 'pentagon' && r.s.gsOn && r.s.gs.rom, 'SeaDragon: a Pentagon with General Sound', r && r.msg);
                 assert(r && r.s.cpu.pc >= 0x5B00 && r.s.cpu.pc < 0xFFFF, 'no boot and none to add: its BASIC program is RUN', r && r.s.cpu.pc.toString(16));
+                // no click has been made: a browser that holds the sound back must
+                // not hold the player, which offers the button instead
+                const un = document.getElementById('app').contentDocument.querySelector('.zxm8-unmute');
+                const ctx = () => r.s.audio && r.s.audio.context;
+                assert(r && await until(() => ctx() && (ctx().state === 'running') === un.hidden, 80),
+                       'ready before the sound is allowed: "Click for sound" shown while it is not', r && ctx() && ctx().state);
             } else skip('headless/gs/SeaDragon.scl not present');
             if (await ok('../headless/saa/krunel2068_en.tap')) {
                 const r = await play('url=headless/saa/krunel2068_en.tap&hw=zx128,saa', 1500);
@@ -225,9 +231,11 @@
             if (await ok('../headless/tsfm/tech_support.sna')) {
                 const r = await play('url=headless/tsfm/tech_support.sna&hw=zx128,tsfm', 50);
                 // keyed at some moment: between two notes none may be
+                // (keyonLive, the key-on written: with the sound held back until a
+                // click the chip is not clocked and keyState never follows it)
                 let keyed = false;
-                for (let i = 0; i < 300 && r && !keyed; i++) { r.s.runFrame(); keyed = r.s.fm.some(f => f.ops.some(o => o.keyState)); }
-                assert(r && r.s.tsfm && keyed, 'a snapshot with TurboSound FM: the FM plays');
+                for (let i = 0; i < 300 && r && !keyed; i++) { r.s.runFrame(); keyed = r.s.fm.some(f => f.ops.some(o => o.keyonLive || o.keyState)); }
+                assert(r && r.s.tsfm && keyed, 'a snapshot with TurboSound FM: the tune keys the FM');
             } else skip('headless/tsfm/tech_support.sna not present');
             if (await ok('../headless/beta48/Pac-Mania48-128.scl')) {
                 const r = await play('url=headless/beta48/Pac-Mania48-128.scl&hw=zx48,trdos4x&boot4=none', 0);
