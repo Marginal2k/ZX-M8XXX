@@ -7911,15 +7911,24 @@ import { Nvram24c16 } from './nvram.js';
             return null;
         }
 
-        /** An Oliger disk, write-protected for now, into one of its four drives */
+        /** An Oliger disk into one of its four drives */
         loadOligerImage(data, fileName, driveIndex = 0) {
             const bytes = new Uint8Array(data);
             const geometry = OligerLoader.geometry(bytes) || guessRaw512Geometry(bytes.length);
             if (!geometry) throw new Error(`${fileName}: ${bytes.length} bytes is not a disk of 10 x 512-byte sectors`);
             const drive = driveIndex & 3;
             const files = OligerLoader.listFiles(bytes);
-            this.oliger.fdc.insertDisk(drive, new RawDisk(bytes, { ...geometry, skew: OLIGER_SKEW }), fileName);
-            this.loadedOligerDisks[drive] = { name: fileName, data: bytes };
+            const disk = new RawDisk(bytes, { ...geometry, skew: OLIGER_SKEW });
+            this.oliger.fdc.insertDisk(drive, disk, fileName);
+            // The disk as it is now, not as it went in. SAFE may have formatted
+            // one side of two: then only that one is the disk
+            this.loadedOligerDisks[drive] = {
+                name: fileName,
+                get data() {
+                    const now = OligerLoader.geometry(disk.data);
+                    return disk.image(now && now.sides < disk.sides ? 1 : undefined);
+                },
+            };
             this.loadedOligerDiskFiles[drive] = files;
             return {
                 diskInserted: true, diskType: 'oliger', diskName: fileName,
@@ -8890,6 +8899,18 @@ import { Nvram24c16 } from './nvram.js';
                     });
                 }
             }
+
+            // --- Oliger: four drives, 0-3 --------------------------------
+            this.oliger.fdc.drives.forEach(({ disk }, i) => {
+                const entry = this.loadedOligerDisks[i];
+                if (!entry || !disk) return;
+                add({
+                    id: `oliger${i}`, group: 'Oliger', label: `Oliger ${i}`,
+                    name: entry.name, filename: base(entry.name, 'disk') + '.img', ext: 'img',
+                    modified: disk.modified, note: '',
+                    getData: () => entry.data,
+                });
+            });
 
             // --- Microdrive: eight cartridges ----------------------------
             for (let i = 0; i < 8; i++) {

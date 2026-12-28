@@ -5,6 +5,7 @@ import { DSKLoader } from '../core/fdc.js';
 import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { Fdd3000 } from '../core/fdd3000.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
+import { OligerLoader } from '../core/loaders/disk-oliger.js';
 import { createDiskSet, setFiles } from './disk-set-ui.js';
 
 export function initFileLoader({
@@ -147,9 +148,8 @@ export function initFileLoader({
             systems.push({ id: 'fdd3', name: 'FDD 3000', blankLabel: 'Blank DSK', drives: 4 });
         }
         if (spectrum._oligerOn) {
-            // Alone: its board B covers the others' ROMs. No blank disk while
-            // its disks are read only
-            systems.push({ id: 'oliger', name: 'Oliger', blankLabel: null, drives: 4, firstNumber: 0 });
+            // Alone: its board B covers the others' ROMs
+            systems.push({ id: 'oliger', name: 'Oliger', blankLabel: 'Blank SAFE disk', drives: 4, firstNumber: 0 });
             return systems;
         }
         if (spectrum.profile.betaDiskDefault || (spectrum.betaDiskEnabled && spectrum.memory.hasTrdosRom()) ||
@@ -1051,6 +1051,8 @@ export function initFileLoader({
             result = spectrum.loadOPDImage(OPDLoader.createBlankOPD(1), '[blank]', driveIndex & 0x01);
         } else if (sys.id === 'd80') {
             result = spectrum.loadD80Image(DidaktikLoader.createBlankD80('BLANK'), '[blank]', driveIndex & 0x01);
+        } else if (sys.id === 'oliger') {
+            result = spectrum.loadOligerImage(OligerLoader.createBlank(), '[blank]', driveIndex);
         }
         if (result) handleDiskOnlyInserted(result, '[blank]');
     });

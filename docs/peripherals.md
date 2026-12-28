@@ -602,7 +602,7 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 
 ## Oliger 2068 disk interface (JLO SAFE)
 
-`core/oliger.js`, `core/wd1770.js`, `core/loaders/disk-oliger.js`, after the SAFE 2.65 source and manual. **Settings → Machines → Disk interfaces → Oliger**; TC2068 only. Disks are **read only** for now.
+`core/oliger.js`, `core/wd1770.js`, `core/loaders/disk-oliger.js`, after the SAFE 2.65 source and manual. **Settings → Machines → Disk interfaces → Oliger**; TC2068 only.
 
 - **ROM:** `roms/jlo-safe265.rom`, 8KB: `SAFESRC.BIN` of the author's `safe265.zip`. Not shipped here.
 - **Board B:** ROM at `$0000-$1FFF`, 8KB RAM at `$2000-$3FFF`, over HOME, DOCK and EXROM alike. In at reset (SAFE starts first) and at an instruction fetch from `$0008-$000F` or `$0068-$006F`; out at a data read or write of those addresses (SAFE: `LD A,($0008)`). A debugger's look (`Memory.peek`) does not switch it.
@@ -612,7 +612,10 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **Disks:** `.img`, 10 x 512-byte sectors numbered 1-10, both sides of a track in turn. The catalogue is the first 5K; its header gives the sides, because 409600 bytes is 40 x 2 as well as 80 x 1. A single-sided disk dumped together with its empty second side is recognised by where its files' data is (a case known from OligerRead.py of TS-2068-Disk-Imaging-Tools). Version 1 disks (no catalogue) go in with a geometry guessed from the size; not checked, for want of one.
 - **`.img` is also +D, Didaktik, Larken and Aerco.** `core/loaders/disk-raw512.js` asks each system's own catalogue (`RAW512_SYSTEMS`, one entry a system). The interface that is on takes the file; an Oliger disk with it off is refused with a message; anything else goes to the +D as before.
 - **Commands:** `CAT /`, `LOAD /"name"`, with `CODE` for bytes and `ABS` for a saved machine state, `LET /D=n` for the drive. States of Spectrum programs need a Spectrum ROM in the machine, as on the real one.
-- **Not done:** writing (`SAVE /`, `ERASE /`, `FORMAT /`, `MOVE /`), the NMI button, SAFE disks in the Explorer, save states with the interface's RAM. `tests/oliger-test.html`.
+- **Writing:** `SAVE /`, `ERASE /`, `MOVE /` and `FORMAT /` go through Write Sector and Write Track into the image in memory; **Save → Media** gives the `.img` back and marks a disk that was written to. SAFE matches a file by name and type: `ERASE /"x" CODE`. `Wd1770` knows nothing of SAFE here: it hands the disk a sector's bytes, or the sectors found in a track's stream (`parseTrackStream`), and `RawDisk` keeps what a 10 x 512 dump can hold; the rest reads as not there. A format may add tracks (up to 84) or the second side. SAFE's one-sided `FORMAT` of a two-sided disk is saved as that one side.
+- **Blank SAFE disk** (Disk tab) is byte for byte what `FORMAT /"BLANK"` makes: 40 x 2.
+- **A dump shorter than its header** (83 tracks said, 80 there) has no sectors past its end: SAFE reports an error if a file would go there.
+- **Not done:** the NMI button, SAFE disks in the Explorer, its disks in a saved project, save states with the interface's RAM. `tests/oliger-test.html`.
 
 ## SD cards: DivMMC (esxDOS) and Z-Controller
 

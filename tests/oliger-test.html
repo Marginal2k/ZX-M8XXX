@@ -114,7 +114,17 @@
                 }
                 return out;
             };
-            return { fdc, c, until, read };
+            /** Returns how many of `bytes` were asked for */
+            const write = (bytes) => {
+                let i = 0;
+                while (i < bytes.length) {
+                    const s = fdc.read(0);
+                    if (s & 2) fdc.write(3, bytes[i++]); else if (!(s & 1)) break;
+                    c.t += 40;
+                }
+                return i;
+            };
+            return { fdc, c, until, read, write };
         }
 
         function units() {
@@ -151,8 +161,9 @@
                 const id = read(6);
                 assert(id[0] === 5 && id[1] === 0 && id[2] >= 1 && id[2] <= 10 && id[3] === 2, 'Read Address: track, side, sector, size', id.join());
                 until(s => !(s & 1));
+                fdc.drives[0].disk.writeProtected = true;
                 fdc.write(2, 1); fdc.write(0, 0xA0);
-                assert((fdc.read(0) & 0x41) === 0x40, 'a write is refused at once: the disk is protected');
+                assert((fdc.read(0) & 0x41) === 0x40, 'a write to a protected disk is refused at once');
                 c.t += 10.1 * REV;
                 assert(!(fdc.read(0) & 0x80), 'the motor stops 10 revolutions after the last command');
             }
@@ -168,6 +179,69 @@
                 for (let i = 0; i < 3; i++) { fdc.write(0, 0x58); c.t += REV; }
                 fdc.read(0);
                 assert(fdc.drives.map(d => d.head).join() === '0,3,3,0', 'two drives selected step together (SAFE\'s MOVE)');
+            }
+
+            section('WD1770: writing');
+            {
+                const { fdc, c, until, write } = fdcWith(disk.slice());
+                const raw = fdc.drives[0].disk;
+                const sent = Uint8Array.from({ length: 1024 }, (_, i) => (i * 5 + 3) & 0xFF);
+                fdc.write(2, 3); fdc.write(0, 0xB0);
+                const n = write(sent);
+                until(() => fdc.read(2) === 5, REV);
+                fdc.write(0, 0xD0);
+                const same = (s, from) => raw.readSector(0, 0, s).every((b, i) => b === sent[from + i]);
+                assert(n === 1024 && same(3, 0) && same(4, 512) && raw.modified && !(fdc.read(0) & 4),
+                    'a multi-sector write: sectors 3 and 4, nothing lost', String(n));
+                assert([2, 5].every(s => raw.readSector(0, 0, s).every((b, i) => b === disk[(s - 1) * 512 + i])), 'their neighbours are untouched');
+                fdc.write(2, 7); fdc.write(0, 0xA0);
+                until(s => !(s & 1));
+                assert((fdc.read(0) & 4) && raw.readSector(0, 0, 7).every((b, i) => b === disk[6 * 512 + i]),
+                    'no first byte: Lost Data, and nothing is written');
+                fdc.write(0, 0xA0); write([1, 2, 3]);
+                until(s => !(s & 1));
+                const part = raw.readSector(0, 0, 7);
+                assert((fdc.read(0) & 4) && part[2] === 3 && part[3] === 0 && part[511] === 0, 'bytes that stop coming: zeros, and Lost Data');
+                fdc.write(2, 11); fdc.write(0, 0xA0);
+                until(s => !(s & 1));
+                assert(fdc.read(0) & 0x10, 'a sector that is not there: Record Not Found');
+
+                // Write Track, whatever the sectors are: here 9 of 512, numbers 1-9
+                const track = (sectors, size, cyl) => sectors.flatMap(s => [...Array(12).fill(0), 0xF5, 0xF5, 0xF5, 0xFE, cyl, 0, s, size, 0xF7,
+                    ...Array(22).fill(0x4E), ...Array(12).fill(0), 0xF5, 0xF5, 0xF5, 0xFB, ...Array(128 << size).fill(s), 0xF7, ...Array(20).fill(0x4E)]);
+                const format = (bytes) => {
+                    fdc.write(0, 0xF0);
+                    let i = 0;
+                    const from = c.t;
+                    for (;;) {
+                        const s = fdc.read(0);
+                        if (!(s & 1)) return (c.t - from) / REV;
+                        if (s & 2) fdc.write(3, i < bytes.length ? bytes[i++] : 0x4E);
+                        c.t += 40;
+                    }
+                };
+                const revs = format(track([1, 2, 3, 4, 5, 6, 7, 8, 9], 2, 0));
+                assert(revs > 0.99 && revs < 2.01 && raw.readSector(0, 0, 9)[0] === 9 && !raw.readSector(0, 0, 10),
+                    'Write Track: index to index, and only the sectors laid down are there', String(revs));
+                format(track([1, 2, 3, 4], 3, 0));
+                assert(!raw.readSector(0, 0, 1), 'sectors of 1024 bytes are none of a 512-byte dump\'s');
+                format(track([10, 1, 2, 3, 4, 5, 6, 7, 8, 9], 2, 0));
+                assert([1, 10].every(s => raw.readSector(0, 0, s).every(b => b === s)), 'and ten of 512 bring them back, in any order');
+                const got = [];
+                raw.formatTrack = (t, s, sectors) => got.push(...sectors.map(x => x.sector + ':' + x.data.length));
+                format(track([0, 1, 2], 1, 0));
+                assert(got.join() === '0:256,1:256,2:256', 'the disk is told number and size as they were written', got.join());
+            }
+            {
+                const bytes = (t, v) => Array.from({ length: 10 }, (_, i) => ({ cylinder: t, head: 0, sector: i + 1, data: new Uint8Array(512).fill(v) }));
+                const d = new RawDisk(makeDisk(40, 1), { tracks: 40, sides: 1 });
+                const before = d.readSector(3, 0, 1).slice();
+                d.formatTrack(41, 0, bytes(41, 7));
+                assert(d.tracks === 42 && d.data.length === 42 * 5120 && d.readSector(41, 0, 10)[0] === 7, 'a FORMAT past the dump\'s end makes it longer');
+                d.formatTrack(3, 1, bytes(3, 9));
+                assert(d.sides === 2 && d.data.length === 84 * 5120 && d.readSector(3, 1, 1)[0] === 9 &&
+                    d.readSector(3, 0, 1).every((b, i) => b === before[i]) && d.image(1).length === 42 * 5120 && d.image(1)[41 * 5120] === 7,
+                    'one of the other side gives it two, and it can be saved as one');
             }
 
             section('board B');
@@ -294,7 +368,7 @@
                     for (const k of keys) sp.ula.keyDown(k); await zx.runFrames(4);
                     for (const k of keys) sp.ula.keyUp(k); await zx.runFrames(6);
                 };
-                const SYM = { '"': 'p', '/': 'v', '*': 'b', '-': 'j' };
+                const SYM = { '=': 'l', '"': 'p', '/': 'v', '*': 'b', '-': 'j' };
                 const type = async (text) => {
                     for (const ch of text) {
                         if (SYM[ch]) await press(['SYM', SYM[ch]]);
@@ -343,6 +417,113 @@
                         bad + ' differ / ' + screenText(sp).trim().slice(0, 60));
                     assert(reads > 3 && reads === stops, 'no read was tried twice', reads + ' reads, ' + stops + ' stops');
                 }
+
+                section('JLO SAFE writes');
+                const show = () => screenText(sp).trim().replace(/\s+/g, ' ').slice(0, 220);
+                const raw = (d) => sp.oliger.fdc.drives[d].disk;
+                const names = (d) => OligerLoader.listFiles(sp.loadedOligerDisks[d].data).map(f => f.name).join();
+                const finish = async (max = 6000) => {                      // until BASIC has reported
+                    for (let i = 0; i < max && !(/\d (OK|STOP|[A-Z])|[A-Z] [A-Z][a-z]/.test(screenText(sp).split('\n').slice(22).join(' '))); i += 50) await zx.runFrames(50);
+                    return show();
+                };
+                const save = async (name, args) => { await type('s/"' + name + '"'); if (args) await args(); await enter(100); return finish(); };
+                const asCode = async () => { await extended(['i']); await type('36864,6000'); };
+                const erase = async (name) => { await extended(['SYM', '7']); await type('/"' + name + '"'); await extended(['i']); await enter(100); return finish(); };
+                const poke = (bytes) => bytes.forEach((b, i) => sp.memory.write(0x9000 + i, b));
+                const sent2 = code.map(b => b ^ 0x5A);
+                const holds = (d, name, bytes) => {
+                    const f = OligerLoader.listFiles(sp.loadedOligerDisks[d].data).find(x => x.name === name);
+                    if (!f) return false;
+                    const g2 = OligerLoader.geometry(sp.loadedOligerDisks[d].data);
+                    const at = (g2.sides === 2 ? f.track * 2 + f.side : f.track) * 5120;
+                    const data = sp.loadedOligerDisks[d].data;
+                    return f.length === bytes.length && bytes.every((b, i) => data[at + i] === b);
+                };
+                for (const [tracks, sides] of [[40, 2], [80, 1]]) {
+                    await insert(OligerLoader.createBlank('NEW', { tracks, sides }), 'new.img');
+                    zx.pause();
+                    await boot();
+                    poke(sent2);
+                    let writes = 0;
+                    const inner = sp.cpu.portWrite;
+                    sp.cpu.portWrite = (p, v, t) => { if ((p & 0xFF) === 0x8F && (v & 0xE0) === 0xA0) writes++; return inner(p, v, t); };
+                    const said = await save('mine', asCode);
+                    sp.cpu.portWrite = inner;
+                    assert(/0 OK/.test(said) && holds(0, 'mine', sent2) && raw(0).modified,
+                        `${tracks} x ${sides}: SAVE /"mine" CODE, 6000 bytes on the disk as they were`, said + ' ' + names(0) + ' writes ' + writes);
+                    assert(writes === 3, 'each of its three cylinders written once', String(writes));
+                    const saved = sp.loadedOligerDisks[0].data.slice();
+                    await insert(saved, 'again.img');
+                    zx.pause();
+                    await boot();
+                    await load('mine', 'i');
+                    assert(sent2.every((b, i) => sp.memory.peek(0x9000 + i) === b), 'the saved .img goes in again, and LOAD gives them back', show());
+                }
+                await boot();
+                await type('10'); await press(['p']); await type('7'); await enter(20);
+                let said = await save('num', null);
+                assert(/0 OK/.test(said) && names(0) === 'mine,num', 'SAVE / of a program', said + ' ' + names(0));
+                said = await erase('mine');
+                assert(/0 OK/.test(said) && names(0) === 'num', 'ERASE /"mine" CODE takes the first file away', said + ' ' + names(0));
+                await boot();
+                await load('num');
+                await press(['r']); await enter(50);
+                assert(/^7/.test(screenText(sp).trim()), 'the one behind it moved up and still loads', show());
+
+                // The first two sides of a disk with nothing on it, then SAFE's own blank against ours
+                await insert(new Uint8Array(409600), 'raw.img');
+                zx.pause();
+                await boot();
+                await extended(['SYM', '0']); await type('/"BLANK"'); await enter(1000);
+                said = await finish(12000);
+                const made = sp.loadedOligerDisks[0].data, ours = OligerLoader.createBlank();
+                const differ = [];
+                for (let i = 0; i < ours.length; i++) if (made[i] !== ours[i]) differ.push(i.toString(16) + ':' + made[i].toString(16) + '/' + ours[i].toString(16));
+                assert(made.length === 409600 && /BLANK/.test(said), 'FORMAT / ends in the new disk\'s catalogue', said);
+                assert(differ.length === 0, 'the Blank button makes the very same disk', differ.length + ': ' + differ.slice(0, 24).join(' '));
+                poke(sent2);
+                said = await save('mine', asCode);
+                assert(/0 OK/.test(said) && holds(0, 'mine', sent2), 'and a file is saved on it', said);
+
+                await boot();
+                await press(['l']); await type('/S=1'); await enter(30);
+                await press(['l']); await type('/T=12'); await enter(30);
+                await extended(['SYM', '0']); await type('/"ONESIDE"'); await enter(800);
+                said = await finish();
+                const single = sp.loadedOligerDisks[0].data.slice(), geo1 = OligerLoader.geometry(single);
+                assert(single.length === 204800 && single[0x600] === 12 && geo1.sides === 1 && geo1.step === 1,
+                    'FORMAT / of one side of a two-sided disk: what is saved is that side', said + ' ' + single.length + ' ' + JSON.stringify(geo1));
+                await insert(OligerLoader.createBlank('FIRST'), 'first.img');
+                zx.pause();
+                await boot();
+                poke(sent2);
+                await save('mine', asCode);
+
+                await insert(OligerLoader.createBlank('SECOND', { tracks: 80, sides: 1 }), 'second.img', 1);
+                zx.pause();
+                await boot();
+                await extended(['SYM', '6']); await type('/"mine"'); await extended(['i']); await enter(200);
+                said = await finish();
+                assert(/0 OK/.test(said) && names(1) === 'mine' && holds(1, 'mine', sent2), 'MOVE /"mine" CODE: to drive 1, from two sides to one', said + ' ' + names(1));
+                await insert(new Uint8Array(409600).fill(0xE5), 'copy.img', 1);
+                zx.pause();
+                await boot();
+                await cat();
+                await extended(['SYM', '6']); await type('/'); await enter(1000);
+                said = await finish(12000);
+                const from = sp.loadedOligerDisks[0].data, to = sp.loadedOligerDisks[1].data;
+                assert(to.length === from.length && from.every((b, i) => b === to[i]), 'MOVE /: the whole disk', said);
+                raw(0).writeProtected = true;
+                const protectedWas = sp.loadedOligerDisks[0].data.slice();
+                await boot();
+                await type('s/"no"'); await enter(1500);
+                assert(sp.loadedOligerDisks[0].data.every((b, i) => b === protectedWas[i]), 'a protected disk stays as it was', show());
+                for (const k of ['CAPS', 'Space']) sp.ula.keyDown(k);
+                await zx.runFrames(60);
+                for (const k of ['CAPS', 'Space']) sp.ula.keyUp(k);
+                sp.oliger.fdc.ejectDisk(1);
+                sp.loadedOligerDisks[1] = sp.loadedOligerDiskFiles[1] = null;
+
                 await boot();
                 await load('none');
                 assert(/File not found/.test(screenText(sp)), 'a file that is not there: SAFE\'s own report', screenText(sp).trim().slice(0, 60));
@@ -370,8 +551,8 @@
                 assert(sp._oligerOn && /off meanwhile/.test($('oligerStatus').textContent) && $('oligerRomName').textContent,
                     'the Settings row switches it on, with its ROM\'s name', $('oligerStatus').textContent);
                 const drives = [...$('driveSelectorSelect').options].map(o => o.textContent.trim()).slice(0, 4).join(' ');
-                assert($('diskSystemSelect').value === 'oliger' && drives === '0: 1: 2: 3:' && $('btnBlankDisk').style.display === 'none',
-                    'the Disk tab: Oliger, drives 0-3 as SAFE counts them, no blank disk', drives);
+                assert($('diskSystemSelect').value === 'oliger' && drives === '0: 1: 2: 3:' && /Blank SAFE disk/.test($('btnBlankDisk').textContent),
+                    'the Disk tab: Oliger, drives 0-3 as SAFE counts them, and a blank disk', drives);
                 $('driveSelectorSelect').selectedIndex = 1;
                 const files = new (frame.contentWindow.DataTransfer)();
                 files.items.add(new frame.contentWindow.File([makeDisk(42, 2)], 'ui.img'));
@@ -385,8 +566,21 @@
                     'Load Disk puts it in the chosen drive and lists it', list.slice(0, 120));
                 const tabs = $('diskDriveTabs') ? $('diskDriveTabs').textContent : '';
                 assert(/1:/.test(tabs), 'its drive has a tab', tabs);
-                sp.oliger.fdc.ejectDisk(1);
-                sp.loadedOligerDisks[1] = sp.loadedOligerDiskFiles[1] = null;
+                $('driveSelectorSelect').selectedIndex = 2;
+                $('btnBlankDisk').click();
+                await until(() => sp.loadedOligerDisks[2], 100, 50);
+                zx.pause();
+                raw(2).writeSector(5, 1, 3, new Uint8Array(512).fill(0x77));
+                const media = sp.getSaveableMedia().filter(m => m.group === 'Oliger').map(m => [m.label, m.filename, m.modified].join(' '));
+                assert(media.join() === 'Oliger 1 ui.img false,Oliger 2 blank.img true',
+                    'Save → Media lists the drives, and marks the one written to', media.join());
+                const saved = sp.getSaveableMedia().find(m => m.id === 'oliger2').getData();
+                assert(saved.length === 409600 && saved[(5 * 2 + 1) * 5120 + 2 * 512] === 0x77 && detectRaw512(saved).id === 'oliger',
+                    'and saves it with what was written');
+                for (const d of [1, 2]) {
+                    sp.oliger.fdc.ejectDisk(d);
+                    sp.loadedOligerDisks[d] = sp.loadedOligerDiskFiles[d] = null;
+                }
                 await zx.ready({ machine: '48k' });
                 zx.pause();
                 assert(!sp._oligerOn && $('oligerStatus').textContent === 'TC2068 only' && !/oliger/.test($('diskSystemSelect').value),
@@ -407,6 +601,22 @@
                     assert(r.fileCount === count && screenText(sp).includes(name), `${file}.img: ${count} files, SAFE reads "${name}"`,
                         r.fileCount + ' / ' + screenText(sp).trim().slice(0, 100));
                 }
+                const two = await fetch('../headless/oliger/disk/pdl2.img');
+                if (two.ok) {
+                    // a copy in memory: the file on the disk is never written
+                    const orig = new Uint8Array(await two.arrayBuffer());
+                    await insert(orig, 'pdl2.img');
+                    zx.pause();
+                    const body = (d, f) => d.slice((f.track * 2 + f.side) * 5120).slice(0, f.length).join();
+                    const old = OligerLoader.listFiles(orig), code3 = old.find(f => f.type === 3);
+                    await boot();
+                    const said = code3 ? await erase(code3.name) : '';
+                    const now = sp.loadedOligerDisks[0].data, left = OligerLoader.listFiles(now);
+                    const rest = old.filter(f => f !== code3);
+                    assert(code3 && /0 OK/.test(said) && left.length === rest.length &&
+                        rest.every((f, i) => left[i].name === f.name && body(orig, f) === body(now, left[i])),
+                        `pdl2.img: ERASE / of "${code3 && code3.name}", the other ${rest.length} files are as they were`, said);
+                } else skip('headless/oliger/disk/pdl2.img not present');
                 const s1 = await fetch('../headless/oliger/disk/1.img');
                 if (s1.ok) {
                     await insert(new Uint8Array(await s1.arrayBuffer()), '1.img');

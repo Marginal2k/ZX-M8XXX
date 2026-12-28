@@ -7,7 +7,7 @@
  *     of one side, 5K. The catalogue is cylinder 0, and a file takes whole
  *     cylinders, one after another;
  *   - $600: tracks, sides, cylinders (2, without the catalogue), free (2), then
- *     where the next file goes; $610: the disk's name, 16 characters;
+ *     where the next file goes (track, side) and its entry (SAFE's RAM address); $610: the disk's name, 16 characters;
  *   - $620: 20 bytes a file: name (10), type (0 BASIC, 1 / 2 number / character
  *     array, 3 CODE, 4 machine state), length (2), start or autostart line (2),
  *     BASIC's length without variables (2), track, side (0 or $FF), cylinders.
@@ -54,6 +54,17 @@ export class OligerLoader {
             return n;
         };
         return bad(2) < bad(1);
+    }
+
+    /** A disk as SAFE's own FORMAT leaves it: 40 x 2 is what SAFE starts with */
+    static createBlank(name = 'BLANK', { tracks = 40, sides = 2 } = {}) {
+        const data = new Uint8Array(tracks * sides * CYLINDER).fill(0xE5);
+        const total = tracks * sides - 1, entries = 0x2000 + ENTRIES;
+        data.set([tracks, sides, total & 0xFF, total >> 8, total & 0xFF, total >> 8,
+            sides === 1 ? 1 : 0, sides === 1 ? 0 : 1, entries & 0xFF, entries >> 8], HEADER);
+        data.set([...name.padEnd(16).slice(0, 16)].map(c => c.charCodeAt(0)), NAME);
+        data[ENTRIES] = 0x80;
+        return data;
     }
 
     static diskName(data) { return text(data, NAME, 16); }

@@ -21,12 +21,18 @@
  *   - Force Interrupt during a command clears BUSY and leaves the other bits;
  *     with none running, the status becomes a Type I one.
  *
- * Disks are write-protected: Write Sector and Write Track end at once with
- * status bit 6, as on the chip.
+ *   - a write asks for its first byte 2 bytes after the ID field and gives up
+ *     with Lost Data if none has come by the data field; a later byte that is
+ *     late goes to the disk as a zero, with Lost Data;
+ *   - Write Track runs from one index pulse to the next; an $F7 is one byte
+ *     asked for and two CRC bytes written.
+ *
+ * What a write leaves is up to the disk: the chip hands it a sector's bytes, or
+ * the sectors a formatted track holds, whatever their number, order and size.
  */
 
 import { byteTStates, indexActive, REVOLUTION_MS } from './loaders/disk-rotation.js';
-import { TRACK_BYTES_MFM } from './loaders/mfm-track.js';
+import { TRACK_BYTES_MFM, WT_CRC, parseTrackStream } from './loaders/mfm-track.js';
 
 const BUSY = 0x01, DRQ = 0x02, INDEX = 0x02, LOST = 0x04, TRACK0 = 0x04,
     RNF = 0x10, SPUN_UP = 0x20, PROTECTED = 0x40, MOTOR = 0x80;
@@ -35,8 +41,9 @@ const SPIN_UP_REVS = 6, RNF_REVS = 5, MOTOR_OFF_REVS = 10;
 const SETTLE_MS = 30;                       // the E flag, and V before it verifies
 const STEP_MS = { 1770: [6, 12, 20, 30], 1772: [6, 12, 2, 3] };
 
-// Within a sector's share of the track: its ID field, and its first data byte
-const ID_AT = 16, DATA_AT = 60;
+// Within a sector's share of the track: its ID field, where a write asks for its
+// first byte and where it must have it, and the first data byte
+const ID_AT = 16, WRITE_DRQ_AT = 24, WRITE_GATE_AT = 44, DATA_AT = 60;
 
 /** CRC-16-CCITT of an ID field, over the three A1 marks and the FE too */
 function idCrc(bytes) {
@@ -51,7 +58,10 @@ function idCrc(bytes) {
 /**
  * A disk is anything with `tracks`, `sides`, `sectorsPerTrack`, `firstSector`,
  * `bytesPerSector`, `skew` and `readSector(track, side, sector)` (null: no such
- * sector). See RawDisk in core/loaders/disk-raw512.js.
+ * sector). To be written it also has `writeSector(track, side, sector, bytes)`
+ * and `formatTrack(track, side, sectors)`, the sectors as parseTrackStream()
+ * gives them; without those, or with `writeProtected`, it is protected.
+ * See RawDisk in core/loaders/disk-raw512.js.
  */
 export class Wd1770 {
     constructor({ drives = 4, chip = 1770 } = {}) {
@@ -108,9 +118,14 @@ export class Wd1770 {
             case 0: this._command(val); break;
             case 1: if (!this.busy) this.track = val; break;
             case 2: if (!this.busy) this.sector = val; break;
-            case 3: this.data = val; break;
+            case 3:
+                this.data = val;
+                if (!this._type1) this._bits &= ~DRQ;
+                break;
         }
     }
+
+    static _protected(disk) { return !!disk.writeProtected || !disk.writeSector; }
 
     _status() {
         let s = this._bits | (this.motor ? MOTOR : 0);
@@ -119,7 +134,7 @@ export class Wd1770 {
             if (this._spunUp) s |= SPUN_UP;
             if (drives.some(d => d.head === 0)) s |= TRACK0;
             if (drives.some(d => d.disk)) {
-                s |= PROTECTED;
+                if (drives.some(d => d.disk && Wd1770._protected(d.disk))) s |= PROTECTED;
                 if (this.motor && indexActive(this._now(), this._rev())) s |= INDEX;
             }
         }
@@ -227,11 +242,15 @@ export class Wd1770 {
     }
 
     _transfer(cmd, t) {
+        const source = this._source();
+        const writes = (cmd & 0xE0) === 0xA0 || (cmd & 0xF0) === 0xF0;
+        if (writes && source && Wd1770._protected(source.disk)) { this._finish(t, PROTECTED); return; }
         switch (cmd & 0xF0) {
             case 0x80: case 0x90: this._readSector(!!(cmd & 0x10), t); return;
             case 0xC0: this._readAddress(t); return;
             case 0xE0: this._readTrack(t); return;
-            default: this._finish(t, this._source() ? PROTECTED : 0);      // the writes
+            case 0xF0: this._writeTrack(t); return;
+            default: this._writeSector(!!(cmd & 0x10), t);
         }
     }
 
@@ -291,13 +310,24 @@ export class Wd1770 {
         next(0);
     }
 
-    _readSector(multi, t) {
+    /** The sector the registers name: { disk, head, slot, bytes }; null: not on this track */
+    _wanted() {
         const under = this._track();
-        const { disk, drive } = under || {};
-        const bytes = under && this.track === drive.head && disk.readSector(drive.head, this.side, this.sector);
-        if (!bytes) { this._afterRevs(t, RNF_REVS, (t1) => this._finish(t1, RNF)); return; }
+        if (!under) return null;
+        const { disk, drive: { head } } = under;
+        const bytes = this.track === head && disk.readSector(head, this.side, this.sector);
+        if (!bytes) return null;
         let slot = 0;
-        while (this._sectorAt(disk, drive.head, slot) !== this.sector) slot++;
+        while (this._sectorAt(disk, head, slot) !== this.sector) slot++;
+        return { disk, head, slot, bytes };
+    }
+
+    _notFound(t) { this._afterRevs(t, RNF_REVS, (t1) => this._finish(t1, RNF)); }
+
+    _readSector(multi, t) {
+        const found = this._wanted();
+        if (!found) { this._notFound(t); return; }
+        const { disk, slot, bytes } = found;
         this._stream(bytes, this._whenAt(disk, slot, DATA_AT, t), 2, (t1) => {
             if (!multi) { this._finish(t1); return; }
             this.sector = (this.sector + 1) & 0xFF;
@@ -305,9 +335,74 @@ export class Wd1770 {
         });
     }
 
+    /** The byte the head writes now: the data register, or a zero if none came */
+    _takeByte() {
+        if (!(this._bits & DRQ)) return this.data;
+        this._bits |= LOST;
+        return 0;
+    }
+
+    _writeSector(multi, t) {
+        const found = this._wanted();
+        if (!found) { this._notFound(t); return; }
+        const { disk, head, slot, bytes: { length } } = found;
+        const { side, sector } = this;
+        const byteT = byteTStates(this._rev());
+        const askAt = this._whenAt(disk, slot, WRITE_DRQ_AT, t);
+        const dataAt = askAt + (DATA_AT - WRITE_DRQ_AT) * byteT;
+        const bytes = new Uint8Array(length);
+        const next = (i) => this._at(dataAt + i * byteT, (t1) => {
+            bytes[i] = this._takeByte();
+            if (i + 1 < length) { this._bits |= DRQ; next(i + 1); return; }
+            // the byte itself and its CRC still have to pass
+            this._at(t1 + 3 * byteT, (t2) => {
+                disk.writeSector(head, side, sector, bytes);
+                if (!multi) { this._finish(t2); return; }
+                this.sector = (this.sector + 1) & 0xFF;
+                this._writeSector(true, t2);
+            });
+        });
+        this._at(askAt, () => {
+            this._bits |= DRQ;
+            this._at(askAt + (WRITE_GATE_AT - WRITE_DRQ_AT) * byteT, (t1) => {
+                if (this._bits & DRQ) this._finish(t1, LOST); else next(0);
+            });
+        });
+    }
+
+    _writeTrack(t) {
+        this._bits |= DRQ;                          // the first byte, wanted by the index
+        const begin = (t1) => {
+            const source = this._source();
+            if (!source) { this._afterRevs(t1, 1, begin); return; }
+            if (this._bits & DRQ) { this._finish(t1, LOST); return; }
+            const { disk, head } = source, { side } = this;
+            const byteT = byteTStates(this._rev()), stream = [];
+            const next = (at) => {
+                if (at >= TRACK_BYTES_MFM) {
+                    this._at(t1 + TRACK_BYTES_MFM * byteT, (t2) => {
+                        disk.formatTrack(head, side, parseTrackStream(Uint8Array.from(stream)).sectors);
+                        this._bits &= ~DRQ;
+                        this._finish(t2);
+                    });
+                    return;
+                }
+                this._at(t1 + at * byteT, () => {
+                    const b = this._takeByte();
+                    stream.push(b);
+                    this._bits |= DRQ;
+                    next(at + (b === WT_CRC ? 2 : 1));
+                });
+            };
+            next(0);
+        };
+        const rev = this._rev();
+        this._at(Math.floor(t / rev) * rev + rev, begin);
+    }
+
     _readAddress(t) {
         const id = this._nextId(t);
-        if (!id) { this._afterRevs(t, RNF_REVS, (t1) => this._finish(t1, RNF)); return; }
+        if (!id) { this._notFound(t); return; }
         const field = [id.track, id.side, id.sector, id.size];
         const crc = idCrc(field);
         this._stream([...field, crc >> 8, crc & 0xFF], id.start, 0, (t1) => {

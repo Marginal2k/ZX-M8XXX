@@ -49,6 +49,10 @@ export function writtenDisk(sp, ctrl, name) {
         case 'plusd': return rawOf(sp.plusD && sp.plusD.drives[0], ['mgt', 'img'], 'mgt');
         case 'opus': return rawOf(sp.opus && sp.opus.drives[0], ['opd', 'opu'], 'opd');
         case 'didaktik': return rawOf(sp.didaktik && sp.didaktik.drives[0], ['d80', 'd40'], 'd80');
+        case 'oliger': {
+            const { disk } = sp.oliger.fdc.drives[0];
+            return disk && disk.modified ? { data: new Uint8Array(sp.loadedOligerDisks[0].data), ext: 'img' } : null;
+        }
         case 'if1': {
             const drv = sp.microdrive && sp.microdrive.drives && sp.microdrive.drives[0];
             return drv && drv.modified ? { data: new Uint8Array(sp.microdrive.getCartridgeData(0)), ext: 'mdr' } : null;
