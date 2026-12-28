@@ -188,12 +188,15 @@ export function initFileLoader({
     function noDiskSystemMessage() {
         const spectrum = getSpectrum();
         const waiting = [];
-        if (spectrum._divmmcOn) {
-            return 'DivMMC is on: the other disk interfaces are off. Put disk images on its SD cards (Settings \u2192 Machines)';
+        if (spectrum._divmmcRom) {
+            return 'DivMMC with esxDOS is on: the other disk interfaces are off. Put disk images on its SD cards (Settings \u2192 Drive)';
         }
         if (spectrum.betaDiskEnabled && !spectrum.profile.betaDiskDefault
             && !spectrum.memory.hasTrdosRom()) {
             waiting.push('Beta Disk needs trdos.rom');
+        }
+        if (spectrum._divmmcOn && (spectrum.plusDEnabled || spectrum.if1Enabled)) {
+            return 'DivMMC is on, and the +D and the Interface 1 are off meanwhile: they share its ports (Settings \u2192 Machines)';
         }
         // For these four the paging flag already folds in "enabled", "ROM
         // loaded" and "this machine can page it at all" -- the last is why a

@@ -160,6 +160,8 @@ import { Nvram24c16 } from './nvram.js';
             this.loadedKempdiscDiskFiles = [null, null, null, null];   // the K-DOS directory
             // DivMMC (core/divmmc.js): esxDOS and an SD card, ports $E3/$E7/$EB.
             // `divmmcEnabled` is the setting, `_divmmcOn` says it is fitted.
+            // `divmmcSdOnly` leaves esxDOS out, as having no ROM does: the ports
+            // answer and nothing pages in by itself (`_divmmcRom` false).
             // Two SD slots: the DivMMC sees both, the Z-Controller (ports $57/$77)
             // both or the one it is set to.
             this.sdCards = [new SdCard(), new SdCard()];
@@ -167,7 +169,9 @@ import { Nvram24c16 } from './nvram.js';
             this.zcontroller.setSlot(parseInt(storageGet('zxm8_zcontroller'), 10) || 0);
             this.divmmc = new DivMmc(this.sdCards);
             this.divmmcEnabled = storageGet('zxm8_divmmc') === 'true';
+            this.divmmcSdOnly = storageGet('zxm8_divmmcSdOnly') === 'true';
             this._divmmcOn = false;
+            this._divmmcRom = false;
             this.memory.divmmc = this.divmmc;
             // the opcode under an entry point: no access of the program's, so
             // nothing that watches the memory hears of it
@@ -1830,16 +1834,19 @@ import { Nvram24c16 } from './nvram.js';
         }
 
         /**
-         * DivMMC: switched on, esxDOS loaded, and a machine whose ROM can be
-         * paged out from the edge connector the usual way. Not on a Scorpion
-         * (its own service ROM and TR-DOS live in the same 16KB), nor beside the
-         * HC IF1, nor on a TC2068: its ROM is not the Spectrum's, so none of
-         * the entry points mean there what esxDOS takes them for.
+         * DivMMC: switched on, and not beside the HC IF1, which has port $E7
+         * too. With esxDOS also a machine whose ROM can be paged out from the
+         * edge connector the usual way: not a Scorpion (its own service ROM and
+         * TR-DOS live in the same 16KB), nor a TC2068: its ROM is not the
+         * Spectrum's, so none of the entry points mean there what esxDOS takes
+         * them for. As an SD card controller alone it goes with any.
          */
+        _divmmcWantsRom() { return !this.divmmcSdOnly && this.divmmc.hasRom(); }
+
         _divmmcOk() {
-            return this.divmmcEnabled && this.divmmc.hasRom() && !this.hcIf1 &&
+            return this.divmmcEnabled && !this.hcIf1 && (!this._divmmcWantsRom() ||
                 this.profile.pagingModel !== 'scorpion' && this.profile.pagingModel !== 'hc2000' &&
-                !this.profile.timexAy;
+                !this.profile.timexAy);
         }
 
         // Before every instruction, from updateBetaDiskPaging()
@@ -1855,7 +1862,7 @@ import { Nvram24c16 } from './nvram.js';
 
         /** The DivMMC's NMI button: esxDOS's file browser. */
         triggerDivmmcNmi() {
-            if (!this._divmmcOn) return false;
+            if (!this._divmmcRom) return false;
             this.divmmc.nmiPending = true;
             return true;
         }
@@ -2108,7 +2115,7 @@ import { Nvram24c16 } from './nvram.js';
         // TR-DOS code in RAM reaches the ports through the ROM ($3D2F), which
         // pages it in.
         _isBetaDiskActive() {
-            return this.betaDiskEnabled && !this.memory.beta48On && !this.hcIf1 && !this._divmmcOn &&
+            return this.betaDiskEnabled && !this.memory.beta48On && !this.hcIf1 && !this._divmmcRom &&
                 this.memory.trdosActive &&
                 this.betaDisk && this.betaDisk.hasAnyDisk() && this.memory.hasTrdosRom();
         }
@@ -2465,13 +2472,13 @@ import { Nvram24c16 } from './nvram.js';
         _isDidaktikActive() {
             // Like the +D: the ports answer whenever the hardware is there, not
             // only while its ROM happens to be paged in
-            return !this._divmmcOn && this.didaktikEnabled && this.didaktik &&
+            return !this._divmmcRom && this.didaktikEnabled && this.didaktik &&
                 this.memory.hasDidaktikRom() &&
                 this._didaktikMachineOk();
         }
 
         _isDiscipleActive() {
-            return !this._divmmcOn && this.discipleEnabled && this.memory.hasDiscipleRom() &&
+            return !this._divmmcRom && this.discipleEnabled && this.memory.hasDiscipleRom() &&
                 this.profile.pagingModel !== '+2a' && !this.hcIf1;
         }
 
@@ -5615,10 +5622,15 @@ import { Nvram24c16 } from './nvram.js';
             // from the HC IF1, and the two were never fitted together anyway.
             // A DivMMC goes alone: it claims $3Dxx from the Beta Disk, $0008 from
             // everybody, and $E3/$E7/$EB from the +D, the Interface 1 and others.
-            // So it is worked out first, and the rest stand aside for it.
+            // So it is worked out first, and the rest stand aside for it. As an
+            // SD card controller alone (no esxDOS) it leaves the memory be, and
+            // only those that want its ports do: the +D, the Interface 1, the
+            // FDD 3000, the Kempston Disc and a Beta 48.
             const div = this._divmmcOk();
-            if (div !== this._divmmcOn) {
+            const divRom = div && this._divmmcWantsRom();
+            if (div !== this._divmmcOn || divRom !== this._divmmcRom) {
                 this._divmmcOn = div;
+                this._divmmcRom = this.divmmc.autoMap = divRom;
                 this.divmmc.reset();
                 const m = this.memory;
                 m.trdosActive = m.if1Active = m.plusDActive = m.discipleActive =
@@ -5640,7 +5652,7 @@ import { Nvram24c16 } from './nvram.js';
             // The other four overlay $0000-$3FFF, which +2A/+3 paging owns.
             // Not beside an HC IF1 either: it pages in at the same $0008 and
             // TR-DOS overlays $0000-$3FFF. Only the Beta 48 was guarded before.
-            this._betaDiskPagingEnabled = !div && !beta48 && !this.hcIf1 &&
+            this._betaDiskPagingEnabled = !divRom && !beta48 && !this.hcIf1 &&
                 this.memory.hasTrdosRom() &&
                 (this.profile.betaDiskDefault || this.betaDiskEnabled);
             // Interface 1 ROM paging flag: IF1 enabled + ROM loaded + compatible machine
@@ -5677,7 +5689,7 @@ import { Nvram24c16 } from './nvram.js';
             this._disciplePagingEnabled = this._isDiscipleActive();
             // Opus Discovery paging flag: same machine restriction as the +D and
             // IF1 — it overlays $0000-$3FFF, which +2A/+3 paging already owns.
-            this._opusPagingEnabled = !div &&
+            this._opusPagingEnabled = !divRom &&
                 this.opusEnabled &&
                 this.memory.hasOpusRom() &&
                 this.profile.pagingModel !== '+2a' && !hc;
@@ -5692,7 +5704,7 @@ import { Nvram24c16 } from './nvram.js';
             // Real hardware managed it only with the A5 decoder patch (paging
             // becomes `port & 0x8022 == 0x0020`) plus ROM forced to page 1; we do
             // not offer that opt-in. See docs/peripherals.md.
-            this._didaktikPagingEnabled = !div &&
+            this._didaktikPagingEnabled = !divRom &&
                 this.didaktikEnabled &&
                 this.memory.hasDidaktikRom() &&
                 this._didaktikMachineOk();
@@ -5712,7 +5724,10 @@ import { Nvram24c16 } from './nvram.js';
             // A DivMMC takes its place at $3Dxx. Every loop that runs the CPU,
             // the debugger's too, comes through here before each instruction.
             // An RZX was recorded without one and brings its own port values.
-            if (this._divmmcOn) { if (!this.rzxPlaying) this.updateDivmmcPaging(); return; }
+            if (this._divmmcOn) {
+                if (!this.rzxPlaying) this.updateDivmmcPaging();
+                if (this._divmmcRom || this.divmmc.automap) return;
+            }
             // Fast path: skip if Beta Disk paging not needed
             if (!this._betaDiskPagingEnabled) return;
 

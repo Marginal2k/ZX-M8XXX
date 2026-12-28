@@ -200,7 +200,7 @@ export function initTabSystem({ getTestRunner, getEnsureGraphicsViewer, getEnsur
         });
     });
 
-    // ========== Settings Sub-tabs (Display, Input, Tape, Disk, Audio, Machines, Signatures) ==========
+    // ========== Settings Sub-tabs (Display, Input, Tape, Disk, Drive, Audio, Machines, Signatures) ==========
     document.querySelectorAll('.settings-subtab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             const tabId = btn.dataset.settingstab;

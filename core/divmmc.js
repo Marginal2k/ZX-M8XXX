@@ -18,6 +18,11 @@
  * fetch from $1FF8-$1FFF. Entry points checked against pico-speccy's DivMMC.h
  * (GPL-3.0, github.com/drewpo28/pico-speccy).
  *
+ * Without a ROM, or with it left out (`autoMap` false: the board's jumper), the
+ * entry points do nothing and the machine starts as it always does: an SD card
+ * controller for programs with a driver of their own. $E3 still pages, and
+ * MAPRAM turns the entry points on, bank 3 being the ROM then (DivIDE's rule).
+ *
  * cpu.execute() runs an instruction whole, so "after the opcode byte" is done
  * by paging in before the instruction and answering that one address with the
  * byte that was there (`_opAddr`/`_opByte`).
@@ -35,6 +40,7 @@ export class DivMmc {
     /** `cards`: the two SD slots, shared with a Z-Controller. */
     constructor(cards = [new SdCard(), new SdCard()]) {
         this.rom = null;
+        this.autoMap = true;            // the Spectrum's: esxDOS is to run
         this.ram = new Uint8Array(DIVMMC_BANKS * BANK);
         this.cards = cards;
         this.reset();
@@ -99,7 +105,7 @@ export class DivMmc {
             this.automap = false;
             this._update();
         }
-        if (pc >= 0x4000) return;
+        if (pc >= 0x4000 || (!this.automap && !this.autoMap && !this.mapram)) return;
         if (this.automap) {
             this._leaving = pc >= 0x1FF8 && pc <= 0x1FFF;
         } else if (pc >= 0x3D00 && pc <= 0x3DFF) {
@@ -185,7 +191,7 @@ export class DivMmc {
         this.control = s[0];
         this.conmem = (s[0] & 0x80) !== 0;
         this.mapram = (s[1] & 1) !== 0;
-        this.automap = (s[1] & 2) !== 0;
+        this.automap = (s[1] & 2) !== 0 && (this.autoMap || this.mapram);
         this._leaving = (s[1] & 4) !== 0;
         for (let i = 0; i < s[2]; i++) {
             const at = 3 + i * (BANK + 1);

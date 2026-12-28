@@ -6,6 +6,7 @@
                 <button class="settings-subtab-btn" data-settingstab="input">Input</button>
                 <button class="settings-subtab-btn" data-settingstab="tape">Tape</button>
                 <button class="settings-subtab-btn" data-settingstab="disk">Disk</button>
+                <button class="settings-subtab-btn" data-settingstab="drive">Drive</button>
                 <button class="settings-subtab-btn" data-settingstab="audio">Audio</button>
                 <button class="settings-subtab-btn" data-settingstab="machines">Machines</button>
                 <button class="settings-subtab-btn" data-settingstab="signatures">Signatures</button>
@@ -352,6 +353,32 @@
             </div>
             </div><!-- settings-disk -->
 
+            <!-- Drive Sub-tab: SD cards, and IDE drives when there are any -->
+            <div class="settings-subtab-content" id="settings-drive">
+            <div class="settings-tab-content">
+                <div class="settings-section">
+                    <div id="sdCardReaders" style="color: var(--text-secondary); font-size: 11px; margin: 0 0 6px;"></div>
+                    <div class="iface-row">
+                        <span class="iface-name">SD card 1</span>
+                        <button id="btnSdInsert1" class="control-btn iface-rom-btn" title="Insert a card image (.mmc / .img / .hdf, or a ZIP with one), or pick files to make a new card of: the esxDOS archive goes to its root and brings the ROM along, other ZIPs get a folder each. Pick them together (Ctrl). The card lives in memory: Save keeps what was written to it.">Insert…</button>
+                        <input type="file" id="sdCardInput1" class="file-input" multiple style="display:none">
+                        <button id="btnSdSave1" class="control-btn iface-rom-btn" title="Save the card as an image file" disabled>Save</button>
+                        <button id="btnSdEject1" class="control-btn iface-rom-btn" disabled>Eject</button>
+                        <span id="sdCardName1" class="iface-rom-name"></span>
+                    </div>
+                    <div class="iface-row">
+                        <span class="iface-name">SD card 2</span>
+                        <button id="btnSdInsert2" class="control-btn iface-rom-btn" title="Insert a card image (.mmc / .img / .hdf, or a ZIP with one), or pick files to make a new card of: the esxDOS archive goes to its root and brings the ROM along, other ZIPs get a folder each. Pick them together (Ctrl). The card lives in memory: Save keeps what was written to it.">Insert…</button>
+                        <input type="file" id="sdCardInput2" class="file-input" multiple style="display:none">
+                        <button id="btnSdSave2" class="control-btn iface-rom-btn" title="Save the card as an image file" disabled>Save</button>
+                        <button id="btnSdEject2" class="control-btn iface-rom-btn" disabled>Eject</button>
+                        <span id="sdCardName2" class="iface-rom-name"></span>
+                    </div>
+                    <div style="color: var(--text-secondary); font-size: 11px; margin: 8px 0 0;">Insert… takes a card image (.mmc, .img, .hdf, ZIP), or any files to make a new card of. The card lives in memory: Save keeps what was written to it.</div>
+                </div>
+            </div>
+            </div><!-- settings-drive -->
+
             <!-- Audio Sub-tab -->
             <div class="settings-subtab-content" id="settings-audio">
             <div class="settings-tab-content">
@@ -605,9 +632,12 @@
                         <span id="didaktik128Status" class="iface-status"></span>
                     </div>
                     <div class="iface-row">
-                        <label class="checkbox-label iface-name" title="DivMMC: esxDOS in an 8KB ROM, 512KB of RAM and two SD cards (ports $E3, $E7, $EB). 48K / 128K / +2 / +2A / +3 / Pentagon / TC2048 / TK / Gama. While it is on, the other disk interfaces are off, TR-DOS included: esxDOS plays .TRD itself. Needs ESXMMC.BIN from the esxDOS archive (esxdos.org), and the same esxDOS version on the card.">
-                            <input type="checkbox" id="chkDivmmc"> DivMMC (esxDOS)
-                        </label>
+                        <label class="checkbox-label iface-name" for="selDivmmc" title="DivMMC: two SD cards (ports $E3, $E7, $EB) and 512KB of RAM. With esxDOS (ESXMMC.BIN of its archive, esxdos.org, and the same version on the card) it runs on 48K / 128K / +2 / +2A / +3 / Pentagon / TC2048 / TK / Gama, and the other disk interfaces are off, TR-DOS included: esxDOS plays .TRD itself. SD cards only: no ROM needed, the machine starts as usual, and a program with a driver of its own reads the cards; the Beta Disk stays on.">DivMMC (SD)</label>
+                        <select id="selDivmmc">
+                            <option value="off">off</option>
+                            <option value="esxdos">esxDOS</option>
+                            <option value="sd">SD cards only</option>
+                        </select>
                         <button id="btnLoadDivmmcRom" class="control-btn iface-rom-btn" title="Load the DivMMC ROM (ESXMMC.BIN, 8KB)">Load ROM</button>
                         <input type="file" id="romDivmmcInput" class="file-input" accept=".rom,.bin" style="display:none">
                         <span id="divmmcRomName" class="iface-rom-name"></span>
@@ -623,22 +653,6 @@
                             <option value="2">SD card 2 only</option>
                         </select>
                         <span id="zcontrollerStatus" class="iface-status"></span>
-                    </div>
-                    <div class="iface-row">
-                        <span class="iface-name" style="margin-left: 15px; font-size: 13px;">SD card 1</span>
-                        <button id="btnSdInsert1" class="control-btn iface-rom-btn" title="Insert a card image (.mmc / .img / .hdf, or a ZIP with one), or pick files to make a new card of: the esxDOS archive goes to its root and brings the ROM along, other ZIPs get a folder each. Pick them together (Ctrl). The card lives in memory: Save keeps what was written to it.">Insert…</button>
-                        <input type="file" id="sdCardInput1" class="file-input" multiple style="display:none">
-                        <button id="btnSdSave1" class="control-btn iface-rom-btn" title="Save the card as an image file" disabled>Save</button>
-                        <button id="btnSdEject1" class="control-btn iface-rom-btn" disabled>Eject</button>
-                        <span id="sdCardName1" class="iface-rom-name"></span>
-                    </div>
-                    <div class="iface-row">
-                        <span class="iface-name" style="margin-left: 15px; font-size: 13px;">SD card 2</span>
-                        <button id="btnSdInsert2" class="control-btn iface-rom-btn" title="Insert a card image (.mmc / .img / .hdf, or a ZIP with one), or pick files to make a new card of: the esxDOS archive goes to its root and brings the ROM along, other ZIPs get a folder each. Pick them together (Ctrl). The card lives in memory: Save keeps what was written to it.">Insert…</button>
-                        <input type="file" id="sdCardInput2" class="file-input" multiple style="display:none">
-                        <button id="btnSdSave2" class="control-btn iface-rom-btn" title="Save the card as an image file" disabled>Save</button>
-                        <button id="btnSdEject2" class="control-btn iface-rom-btn" disabled>Eject</button>
-                        <span id="sdCardName2" class="iface-rom-name"></span>
                     </div>
 
                     <div style="color: var(--text-secondary); font-size: 11px; margin: 10px 0 4px; font-weight: bold;">Memory expansion</div>
