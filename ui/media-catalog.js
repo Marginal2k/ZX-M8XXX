@@ -317,19 +317,19 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
                     // MDOS marks the type with one character: P BASIC, B Code
                     const typeName = (f.typeName || '?').padEnd(7, ' ');
                     const size = String(f.length).padStart(6, ' ');
-                    const startHex = f.startAddr ? hex16(f.startAddr) : '    ';
-                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + 'h ' + size + 'b';
+                    const startHex = f.startAddr ? hex16(f.startAddr) + 'h' : '     ';
+                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + ' ' + size + 'b';
                 } else if (isOPD) {
                     // OPDLoader already resolves the type name off the file header
                     const typeName = (f.typeName || '?').padEnd(7, ' ');
                     const size = String(f.length).padStart(5, ' ');
-                    const startHex = f.startAddr ? hex16(f.startAddr) : '    ';
-                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + 'h ' + size + 'b';
+                    const startHex = f.startAddr ? hex16(f.startAddr) + 'h' : '     ';
+                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + ' ' + size + 'b';
                 } else if (isMGT) {
                     const typeName = (MGT_TYPE_NAMES[f.type] || '?').padEnd(7, ' ');
                     const size = String(f.length).padStart(5, ' ');
-                    const startHex = f.startAddress !== undefined ? hex16(f.startAddress) : '    ';
-                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + 'h ' + size + 'b';
+                    const startHex = f.startAddress !== undefined ? hex16(f.startAddress) + 'h' : '     ';
+                    row.textContent = num + '  ' + name + '  ' + typeName + ' ' + startHex + ' ' + size + 'b';
                 } else if (isDSK) {
                     const ext = (f.ext || '').padEnd(3, ' ');
                     const size = String(f.size).padStart(6, ' ');
@@ -338,7 +338,7 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
                     const startHex = hex16(f.start);
                     const size = String(f.length).padStart(5, ' ');
                     const secs = String(f.sectors).padStart(3, ' ');
-                    row.textContent = num + '  ' + name + '.' + f.ext + '  ' + startHex + 'h ' + size + 'b ' + secs + 's';
+                    row.textContent = num + '  ' + name + '.' + f.ext + '  ' + startHex + ' ' + size + 'b ' + secs + 's';
                     const isBoot = f.name.trim().toLowerCase() === 'boot';
                     if (isBoot) {
                         row.style.color = 'var(--cyan)';
