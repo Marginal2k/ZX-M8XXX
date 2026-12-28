@@ -30,6 +30,9 @@ export function detectRaw512(data) {
     return null;
 }
 
+/** An .img the Explorer takes for a disk: a +D's by its size, else one with a catalogue known here */
+export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || !!detectRaw512(data);
+
 /**
  * Tracks and sides from the size alone, for a disk with no catalogue to ask:
  * one side up to 42 tracks, else two. Null: not a dump of this kind at all.

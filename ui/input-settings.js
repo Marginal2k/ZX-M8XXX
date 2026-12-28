@@ -1223,6 +1223,7 @@ export function initInputSettings({
         const sp = getSpectrum();
         chkOliger.checked = !!sp.oligerEnabled;
         updateIfaceRomName('oliger');
+        document.getElementById('btnNmiOliger').disabled = !sp._oligerOn;
         oligerStatus.textContent = !sp.profile.timexAy ? 'TC2068 only'
             : !romData['jlo-safe265.rom'] ? '(jlo-safe265.rom required)'
             : sp._oligerOn ? 'the other disk interfaces are off meanwhile' : '';
@@ -1254,6 +1255,10 @@ export function initInputSettings({
         } else {
             showMessage(chkOliger.checked ? 'Oliger disk interface on (machine reset)' : 'Oliger disk interface off');
         }
+    });
+
+    document.getElementById('btnNmiOliger').addEventListener('click', () => {
+        if (getSpectrum().triggerOligerNmi()) showMessage('SAFE, after its bells: 1-0 save the machine, Q-T the screen, C to BASIC, Enter goes on');
     });
 
     document.getElementById('btnLoadOligerRom').addEventListener('click', () => {

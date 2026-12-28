@@ -345,11 +345,10 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
                         row.title = 'Boot file (auto-run on TR-DOS startup)';
                     }
                 }
-                // the Explorer does not read SAFE disks yet
-                if (openInExplorer && media && media.data && !isOliger) {
+                if (openInExplorer && media && media.data) {
                     row.style.cursor = 'pointer';
                     row.addEventListener('dblclick', () => {
-                        const ext = isD80 ? 'd80' : isOPD ? 'opd' : isMGT ? 'mgt' : isDSK ? 'dsk' : 'trd';
+                        const ext = isOliger ? 'img' : isD80 ? 'd80' : isOPD ? 'opd' : isMGT ? 'mgt' : isDSK ? 'dsk' : 'trd';
                         openInExplorer(media.data, media.name || ('disk.' + ext));
                     });
                     if (!row.title) row.title = 'Double-click: open in Explorer';
