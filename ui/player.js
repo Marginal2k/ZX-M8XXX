@@ -194,14 +194,20 @@ export async function create(container, opts = {}) {
     spectrum.addFrameListener(fitCanvas);
 
     // ---- sound: browsers start it only from a click or a key ----
+    // Until then resume() stays pending, for good if nobody clicks: nothing may
+    // wait for it but the "Click for sound" button, shown when it takes too long.
     async function startAudio() {
         try {
             const audio = spectrum.initAudio();
-            if (!audio.context) await audio.start();
-            if (audio.context && audio.context.state === 'suspended') await audio.context.resume();
+            const started = audio.context ? null : audio.start();
+            const ctx = audio.context;
             audio.setMuted(!soundOn);
             if (midiSynth) midiSynth.resume();
-            unmute.hidden = !audio.context || audio.context.state === 'running';
+            if (!ctx) { unmute.hidden = true; return; }
+            const running = Promise.all([started, ctx.state === 'running' ? null : ctx.resume()])
+                .then(() => { unmute.hidden = true; });
+            await Promise.race([running, new Promise(r => setTimeout(r, 500))]);
+            unmute.hidden = !soundOn || ctx.state !== 'suspended';
         } catch (e) { unmute.hidden = true; }
     }
     const onGesture = () => { startAudio(); };
@@ -609,7 +615,10 @@ export async function create(container, opts = {}) {
         soundOn = !!on;
         btnSound.textContent = soundOn ? ICON.sound : ICON.mute;
         if (soundOn) startAudio();
-        else if (spectrum.audio) spectrum.audio.setMuted(true);
+        else {
+            unmute.hidden = true;
+            if (spectrum.audio) spectrum.audio.setMuted(true);
+        }
     }
     async function restart() {
         try { await boot(); } catch (e) { status(e.message, 'error'); }
@@ -652,7 +661,7 @@ export async function create(container, opts = {}) {
 
     try {
         await boot();
-        await startAudio();
+        startAudio();       // not awaited: the player is ready without a click
     } catch (e) {
         status(e.message, 'error');
     }

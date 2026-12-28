@@ -24,7 +24,8 @@ export function initFileLoader({
     openDebuggerPanel, updateCanvasSize,
     loadRomsForMachineType,
     showRomModal, isRomModalVisible,
-    setDisasm
+    setDisasm,
+    insertSdCard
 }) {
     // DOM elements
     const fileInput = document.getElementById('fileInput');
@@ -187,6 +188,9 @@ export function initFileLoader({
     function noDiskSystemMessage() {
         const spectrum = getSpectrum();
         const waiting = [];
+        if (spectrum._divmmcOn) {
+            return 'DivMMC is on: the other disk interfaces are off. Put disk images on its SD cards (Settings \u2192 Machines)';
+        }
         if (spectrum.betaDiskEnabled && !spectrum.profile.betaDiskDefault
             && !spectrum.memory.hasTrdosRom()) {
             waiting.push('Beta Disk needs trdos.rom');
@@ -844,6 +848,8 @@ export function initFileLoader({
             if (ext === 'zxproj' || ext === 'json') {
                 const text = await file.text();
                 getLoadProject()(text);
+            } else if (insertSdCard && (ext === 'mmc' || ext === 'hdf')) {
+                await insertSdCard([file]);             // an SD card for the DivMMC
             } else if (ext === 'rom' || ext === 'bin') {
                 const spectrum = getSpectrum();
                 const data = await file.arrayBuffer();

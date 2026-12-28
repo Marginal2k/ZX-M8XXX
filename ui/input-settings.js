@@ -2,6 +2,7 @@
 import { storageGet, storageSet } from '../core/utils.js';
 import { MODIFIER_KEY_OPTIONS, DEFAULT_CAPS_SHIFT_OPTION, DEFAULT_SYMBOL_SHIFT_OPTION } from '../core/ula.js';
 
+import { initDivmmcUI } from './divmmc-ui.js';
 import { JOYSTICK_TYPES, isJoystickType, DIRECTIONS, DEFAULT_CUSTOM_KEYS,
          normalizeCustomKeys } from '../core/joystick.js';
 
@@ -1508,8 +1509,12 @@ export function initInputSettings({
     // buttons exist, so render once here).
     renderCustomKeys();
 
+    const divmmcUI = initDivmmcUI({ getSpectrum, romData, showMessage, onDiskSystemsChanged });
+
     return {
         saveInputSettings,
+        updateDivmmcStatus: () => { if (divmmcUI) divmmcUI.update(); },
+        insertSdCard: (files) => divmmcUI && divmmcUI.insert(files),
         getCustomKeys: () => ({ ...customKeys }),
         renderCustomKeys,
         updateBetaDiskStatus,

@@ -61,6 +61,11 @@ export function applyRoms(spec, machineType, romData) {
         try { if (kd) spec.kempdisc.loadRom(new Uint8Array(kd)); }
         catch (e) { console.warn('[Kempston Disc] ' + e.message); }
     }
+    // DivMMC: esxDOS, under the name it has in its own archive
+    if (spec.divmmc && spec.divmmcEnabled && romData['esxmmc.bin']) {
+        try { spec.divmmc.loadRom(new Uint8Array(romData['esxmmc.bin'])); }
+        catch (e) { console.warn('[DivMMC] ' + e.message); }
+    }
     // HC-2000: its HC IF1 is built in, so its ROM goes with the machine
     if (romData['hc-if1.rom'] && profile.pagingModel === 'hc2000' && spec.hcIf1) {
         spec.memory.loadHcIf1Rom(romData['hc-if1.rom']);
@@ -134,6 +139,7 @@ export async function fetchRoms(spec, machineType, romData, base = 'roms/') {
     if (spec.didaktikEnabled) wanted.push('didaktik.rom');
     if (spec.fdd3000Enabled) wanted.push(spec.fdd3000RomFile, 'fdd3000-boot.rom');
     if (spec.kempdiscEnabled) wanted.push(spec.kempdiscRomFile);
+    if (spec.divmmcEnabled) wanted.push('esxmmc.bin');
     if (profile.pagingModel === 'hc2000') wanted.push('hc-if1.rom');   // built-in HC IF1
     await Promise.all(wanted.map(maybe));
     return !!romData[profile.romFile];

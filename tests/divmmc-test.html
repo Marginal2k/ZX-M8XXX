@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>DivMMC Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+    </style>
+</head>
+<body>
+    <h2>DivMMC Tests</h2>
+    <div id="summary">running…</div>
+    <canvas id="c" width="352" height="288"></canvas>
+    <div id="log"></div>
+
+    <script type="module">
+        // The DivMMC (core/divmmc.js), its SD card (core/sdcard.js) and the FAT16
+        // card maker (core/fat-image.js). The last sections boot a real esxDOS,
+        // which is not ours to ship: they skip without headless/divmmc/esxdos089.zip.
+        import { DivMmc } from '../core/divmmc.js';
+        import { SdCard, SECTOR } from '../core/sdcard.js';
+        import { ZController } from '../core/zcontroller.js';
+        import { buildFatImage, shortName } from '../core/fat-image.js';
+        import { readCardFiles, cardSizeFor } from '../ui/divmmc-ui.js';
+        import { Spectrum } from '../core/spectrum.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0, finished = false, beat = 0;
+        const log = (msg, cls = '') => {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        };
+        const section = (name) => log('\n ' + name + ' ', 'section');
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) { summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`; return; }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail !== '' ? ': ' + detail : ''), 'fail'); }
+        }
+        const skip = (name) => { skipped++; log('  (skipped) ' + name, 'skip'); };
+        const throws = (fn) => { try { fn(); } catch (e) { return e.message; } return ''; };
+        const get = async (url) => {
+            try { const r = await fetch(url); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }
+            catch (e) { return null; }
+        };
+
+        // ---- the card, driven byte by byte as a host does ----
+        const hexOf = (a) => [...a].map(v => v.toString(16).padStart(2, '0')).join(' ');
+        const send = (card, cmd, arg = 0) => {
+            [0x40 | cmd, (arg >>> 24) & 255, (arg >>> 16) & 255, (arg >>> 8) & 255, arg & 255, 0xFF]
+                .forEach(b => card.write(b));
+        };
+        const r1 = (card) => { for (let i = 0; i < 8; i++) { const v = card.read(); if (v !== 0xFF) return v; } return 0xFF; };
+        const take = (card, n) => Array.from({ length: n }, () => card.read());
+        const token = (card) => { for (let i = 0; i < 100; i++) { const v = card.read(); if (v !== 0xFF) return v; } return -1; };
+        const image = (sectors) => {
+            const b = new Uint8Array(sectors * SECTOR);
+            for (let i = 0; i < sectors; i++) b.fill(i & 0xFF, i * SECTOR, (i + 1) * SECTOR);
+            return b;
+        };
+        const ready = (card) => { card.select(true); send(card, 0); r1(card); send(card, 55); r1(card); send(card, 41); r1(card); };
+
+        function cardProtocol() {
+            section('SD card');
+            const c = new SdCard();
+            c.select(true);
+            send(c, 0);
+            const none = r1(c);
+            c.insert(image(8192), 'a.img');
+            c.select(false);
+            send(c, 0);
+            assert(none === 0xFF && r1(c) === 0xFF, 'no card, or one not selected: the bus stays at $FF');
+            c.select(true);
+            send(c, 0);
+            assert(c.read() === 0xFF && c.read() === 0x01 && c.read() === 0xFF,
+                'CMD0: a $FF, idle ($01) once, then an idle bus');
+            send(c, 8, 0x1AA);
+            const r7 = [r1(c), ...take(c, 4)];
+            assert(hexOf(r7) === '01 00 00 01 aa', 'CMD8 gives back the voltage and the pattern', hexOf(r7));
+            send(c, 55); const a = r1(c); c.select(false); c.select(true); send(c, 41, 0x40000000); const b = r1(c); send(c, 55);
+            assert(a === 1 && b === 0 && r1(c) === 0, 'ACMD41 takes the card out of idle, chip select let go after CMD55 (as esxDOS does)');
+            send(c, 58);
+            const ocr = [r1(c), ...take(c, 4)];
+            assert(ocr[0] === 0 && ocr[1] === 0x80, 'CMD58: ready, and an SDSC card (CCS = 0) at 4MB', hexOf(ocr));
+            send(c, 5);
+            assert(r1(c) === 0x04, 'an unknown command is an illegal one');
+
+            send(c, 17, 5 * 512);
+            assert(r1(c) === 0 && token(c) === 0xFE, 'CMD17: R1 = 0, then the data token');
+            const d = take(c, 514);
+            assert(d.slice(0, 512).every(v => v === 5) && c.read() === 0xFF, 'and sector 5 by its byte address, CRC, end');
+            send(c, 17, 5 * 512 + 1); const mis = r1(c);
+            send(c, 17, 8192 * 512);
+            assert(mis === 0x40 && r1(c) === 0x40, 'a crooked address and one past the end are parameter errors');
+
+            send(c, 18, 510 * 512);
+            let ok = r1(c) === 0, gaps = true;
+            for (let i = 0; i < 3; i++) {
+                // only $FF may stand between two blocks
+                let v; while ((v = c.read()) === 0xFF); if (v !== 0xFE) gaps = false;
+                const s = take(c, 514);
+                ok = ok && s.slice(0, 512).every(x => x === ((510 + i) & 0xFF));
+            }
+            assert(ok && gaps, 'CMD18: sector after sector, nothing but $FF in between');
+            send(c, 12);
+            assert(r1(c) === 0 && take(c, 20).every(v => v === 0xFF), 'CMD12 stops it');
+
+            send(c, 24, 7 * 512);
+            const w = r1(c);
+            [0xFF, 0xFF, 0xFE].forEach(v => c.write(v));
+            for (let i = 0; i < 512; i++) c.write(i & 0xFF);
+            assert(w === 0 && !c.modified, 'CMD24: a block without its CRC is not written yet');
+            c.write(0xFF); c.write(0xFF);
+            const resp = r1(c);
+            assert((resp & 0x1F) === 0x05 && c.read() === 0x00 && c.read() === 0xFF, 'accepted, busy, idle');
+            assert(c.modified && c.image[7 * 512 + 200] === 200 && c.image[6 * 512] === 6 && c.image[8 * 512] === 8,
+                'and it is in sector 7 alone');
+
+            send(c, 25, 20 * 512);
+            r1(c);
+            for (let n = 0; n < 2; n++) {
+                c.write(0xFF); c.write(0xFC);
+                for (let i = 0; i < 514; i++) c.write(0x40 + n);       // data that looks like commands
+                if ((r1(c) & 0x1F) !== 5) ok = false;
+                while (c.read() !== 0xFF);
+            }
+            c.write(0xFD);
+            send(c, 17, 21 * 512); r1(c); token(c);
+            assert(ok && c.image[20 * 512] === 0x40 && c.read() === 0x41 && c.image[22 * 512] === 22,
+                'CMD25: two blocks and the stop token, then the card listens again');
+            c.select(false); c.select(true);
+            assert(c.read() === 0xFF, 'letting go of chip select ends a transfer');
+
+            const sizes = [32, 64, 512, 1000, 1024].map(mb => {
+                const k = new SdCard(); k.image = new Uint8Array(1); k.sectors = mb * 2048;
+                const r = k.csd();
+                const cs = ((r[6] & 3) << 10) | (r[7] << 2) | (r[8] >> 6);
+                const mult = ((r[9] & 3) << 1) | (r[10] >> 7);
+                return ((cs + 1) << (mult + 2)) / 2048 - mb;
+            });
+            assert(sizes.every(v => v === 0), 'the CSD states the capacity, 32MB to 1GB', sizes.join());
+            const big = new SdCard(); big.image = new Uint8Array(1); big.sectors = 4096 * 2048; big.sdhc = true;
+            const r = big.csd();
+            assert(r[0] === 0x40 && ((((r[7] & 0x3F) << 16) | (r[8] << 8) | r[9]) + 1) / 2 === 4096, 'and 4GB in version 2');
+
+            const hdf = new Uint8Array(0x216 + 1024 * 512);
+            'RS-IDE'.split('').forEach((ch, i) => { hdf[i] = ch.charCodeAt(0); });
+            hdf[6] = 0x1A; hdf[9] = 0x16; hdf[10] = 0x02; hdf[0x216] = 0x77;
+            c.insert(hdf, 'x.hdf'); ready(c); send(c, 17, 0); r1(c); token(c);
+            assert(c.sectors === 1024 && c.read() === 0x77, 'an .hdf is read past its header');
+            hdf[8] = 1;
+            assert(/half/.test(throws(() => c.insert(hdf))) && /sector/.test(throws(() => c.insert(new Uint8Array(10)))),
+                'a halved .hdf and a scrap are refused');
+        }
+
+        function boardTests() {
+            section('DivMMC paging');
+            const d = new DivMmc();
+            assert(/8192/.test(throws(() => d.loadRom(new Uint8Array(16384)))), 'a ROM of another size is refused');
+            d.loadRom(new Uint8Array(8192).fill(0xAA));
+            const rom = (a) => 0x11 + (a & 0xF);
+            let n = 0;
+            const at = (pc) => d.beforeFetch(pc, ++n, rom);
+            for (const pc of [0x0000, 0x0008, 0x0038, 0x0066, 0x04C6, 0x0562]) {
+                d.reset(); at(pc);
+                const first = d.readMemory(pc), second = d.readMemory(pc + 1);
+                assert(d.active && first === rom(pc) && second === 0xAA,
+                    '$' + pc.toString(16).padStart(4, '0') + ': its opcode from the machine\'s ROM, what follows from ours',
+                    [d.active, first, second].join());
+            }
+            d.beforeFetch(0x0562, n, rom);
+            assert(d.readMemory(0x0562) === rom(0x0562), 'asked twice before the instruction runs: nothing changes');
+            at(0x0563);
+            assert(d.readMemory(0x0562) === 0xAA, 'the instruction after it sees our ROM there too');
+            d.reset(); at(0x3D00);
+            assert(d.active && d.readMemory(0x3D00) !== rom(0x3D00), '$3D00 pages in before its opcode');
+            d.reset(); [0x0001, 0x0010, 0x0556, 0x1FF8, 0x3CFF, 0x3E00, 0x8000].forEach(at);
+            assert(!d.active, 'and nowhere else');
+            d.reset(); at(0x0000); at(0x1FFA);
+            const during = d.active; at(0x5000);
+            assert(during && !d.active, '$1FF8-$1FFF: still in for that instruction, out for the next');
+            at(0x0000); at(0x1FFF); at(0x0038);
+            assert(d.active && d.readMemory(0x38) === rom(0x38), 'an interrupt right after leaving comes back in');
+
+            d.reset();
+            d.portOut(0xE3, 0x85); d.writeMemory(0x2000, 0x55); d.writeMemory(0x0000, 0x55);
+            assert(d.active && d.readMemory(0x2000) === 0x55 && d.readMemory(0) === 0xAA, 'CONMEM: ROM below, bank 5 above');
+            d.portOut(0xE3, 0x86); const other = d.readMemory(0x2000); d.portOut(0xE3, 0xBF); d.writeMemory(0x3FFF, 9);
+            assert(other === 0 && d.ram[64 * 8192 - 1] === 9, 'the banks are apart, 64 of them');
+            d.portOut(0xE3, 0x83); d.writeMemory(0x2010, 0x33);
+            d.portOut(0xE3, 0x43); d.portOut(0xE3, 0x03);
+            const out = !d.active; at(0x0000); at(0x0001);
+            d.writeMemory(0x2010, 0x99);
+            assert(out && d.readMemory(0x0010) === 0x33 && d.readMemory(0x2010) === 0x33,
+                'MAPRAM sticks: bank 3 for the ROM, and read-only');
+            d.portOut(0xE3, 0x05); d.writeMemory(0x2000, 0x56);
+            assert(d.readMemory(0x2000) === 0x56, 'the other banks still take writes');
+
+            const s = d.getState();
+            const e = new DivMmc(); e.loadRom(d.rom); e.setState(s);
+            assert(e.active && e.mapram && e.readMemory(0x2000) === 0x56 && e.readMemory(0x10) === 0x33 &&
+                s.length === 3 + 3 * 8193, 'a snapshot carries the paging and the banks in use only', s.length);
+            d.reset();
+            assert(!d.active && !d.mapram && d.ram[5 * 8192] === 0x56, 'reset pages out and keeps the RAM');
+            assert(d.portIn(0xEB) === 0xFF && d.portIn(0xE3) === 0xFF && d.portIn(0xFE) === null && !d.portOut(0xFE, 0),
+                'it answers its three ports and no other');
+            const both = [new SdCard(), new SdCard()];
+            const t = new DivMmc(both);
+            both[0].insert(image(64), 'a'); both[1].insert(image(64), 'b'); both[1].image.fill(0x99, 512, 1024);
+            const first = (sel) => {
+                t.portOut(0xE7, sel);
+                const p = { write: v => t.portOut(0xEB, v), read: () => t.portIn(0xEB) };
+                send(p, 0); r1(p); send(p, 55); r1(p); send(p, 41); r1(p); send(p, 17, 512); r1(p); token(p);
+                return p.read();
+            };
+            assert(first(0xFE) === 1 && first(0xFD) === 0x99 && first(0xFE) === 1, 'two cards: $E7 bit 0 the first, bit 1 the second');
+            t.portOut(0xE7, 0xFF);
+            assert(t.portIn(0xEB) === 0xFF, 'and none with both bits high');
+        }
+
+        function zcTests() {
+            section('Z-Controller');
+            const cards = [new SdCard(), new SdCard()];
+            const z = new ZController(cards), d = new DivMmc(cards);
+            assert(z.portIn(0x57) === null && z.portIn(0x77) === null && !z.portOut(0x77, 1), 'not fitted: the ports are not its own');
+            z.setSlot(2);
+            const none = z.portIn(0x77);
+            cards[0].insert(image(64), 'a'); cards[1].insert(image(64), 'b'); cards[1].image.fill(0x99, 512, 1024);
+            assert((none & 1) === 1 && (z.portIn(0x77) & 3) === 0 && z.portIn(0xEB) === null && !z.portOut(0xE3, 0),
+                '$77 tells an empty slot from a card; no port of the DivMMC\'s');
+            z.portOut(0x57, 0x40);
+            assert(z.portIn(0x57) === 0xFF && cards[1]._cmd.length === 0, 'after a reset the card is not selected');
+            const p = { write: v => z.portOut(0x57, v), read: () => z.portIn(0x57) };
+            z.portOut(0x77, 1);
+            send(p, 0); const idle = r1(p); send(p, 55); r1(p); send(p, 41); r1(p); send(p, 17, 512); r1(p);
+            const tok = token(p);
+            // the DivMMC works on the other card in the middle of the block
+            const a = take(p, 100); d.portOut(0xE7, 0xFE); d.portOut(0xEB, 0xFF); d.portIn(0xEB); d.portOut(0xE7, 0xFF);
+            const b = take(p, 412);
+            assert(idle === 1 && tok === 0xFE && a.concat(b).every(v => v === 0x99),
+                '$77 = 1 selects it: a sector of card 2, the DivMMC busy with card 1 meanwhile');
+            take(p, 3);
+            send(p, 24, 1024); r1(p); p.write(0xFF); p.write(0xFE);
+            for (let i = 0; i < 514; i++) p.write(0x5A);
+            const resp = token(p);
+            assert((resp & 0x1F) === 5 && cards[1].image[1024] === 0x5A && !cards[0].modified, 'a sector written');
+            z.setSlot(3);
+            const sector = (sel) => {
+                z.portOut(0x77, sel);
+                send(p, 0); r1(p); send(p, 55); r1(p); send(p, 41); r1(p); send(p, 17, 512); r1(p);
+                const t = token(p), v = p.read(); take(p, 520); z.portOut(0x77, 3); p.read();
+                return t === 0xFE ? v : -1;
+            };
+            assert([1, 0x0B, 1, 0x0B].map(sector).join() === '1,153,1,153', 'both cards: $77 = $01 the first, $0B the second');
+            assert(sector(3) === -1, '$03 none');
+            cards[1].eject();
+            assert(sector(0x0B) === -1 && sector(1) === 1, 'an empty second slot reads $FF, the first goes on');
+            z.setSlot(1); z.portOut(0x77, 3);
+            assert(!cards[0].selected && (z.portOut(0x77, 0), cards[0].selected && !cards[1].selected), 'moved to slot 1; $77 = 3 lets go');
+        }
+
+        // An independent reader: goes by the boot sector, not by the maker's numbers
+        function fatRead(img, path) {
+            const v = new DataView(img.buffer, img.byteOffset);
+            const p = v.getUint32(446 + 8, true) * 512;
+            const spc = img[p + 13], res = v.getUint16(p + 14, true), nf = img[p + 16];
+            const re = v.getUint16(p + 17, true), fs = v.getUint16(p + 22, true);
+            const fat = p + res * 512, root = fat + nf * fs * 512, data = root + re * 32;
+            const chain = (c) => { const o = []; while (c >= 2 && c < 0xFFF8) { o.push(c); c = v.getUint16(fat + c * 2, true); } return o; };
+            const load = (c) => {
+                const cs = chain(c), o = new Uint8Array(cs.length * spc * 512);
+                cs.forEach((x, i) => o.set(img.subarray(data + (x - 2) * spc * 512, data + (x - 1) * spc * 512), i * spc * 512));
+                return o;
+            };
+            let dir = img.subarray(root, data), hit = null;
+            for (const part of path.split('/')) {
+                hit = null;
+                for (let i = 0; i < dir.length && dir[i]; i += 32) {
+                    if (dir[i + 11] === 8) continue;
+                    const nm = String.fromCharCode(...dir.subarray(i, i + 8)).trim(), ex = String.fromCharCode(...dir.subarray(i + 8, i + 11)).trim();
+                    if ((ex ? nm + '.' + ex : nm) === part) {
+                        const e = new DataView(dir.buffer, dir.byteOffset + i, 32);
+                        hit = { c: e.getUint16(26, true), size: e.getUint32(28, true), dir: (dir[i + 11] & 0x10) !== 0 };
+                        break;
+                    }
+                }
+                if (!hit) return null;
+                if (hit.dir) dir = load(hit.c);
+            }
+            return hit.dir ? dir : load(hit.c).subarray(0, hit.size);
+        }
+
+        function fatTests() {
+            section('a card made of files');
+            const used = new Set();
+            const names = ['esxdos.sys', 'A long name.trd', 'A long name two.trd', 'noext', 'a.b.tap', 'файл.tap'].map(x => shortName(x, used));
+            assert(names.join('|') === 'ESXDOS  SYS|ALONGN~1TRD|ALONGN~2TRD|NOEXT      |AB      TAP|____    TAP',
+                '8.3 names, long ones numbered', names.join('|'));
+            const big = new Uint8Array(100000).map((_, i) => (i * 7) & 0xFF);
+            const files = [{ name: 'SYS/ESXDOS.SYS', data: big }, { name: 'sys/config/A.CFG', data: new Uint8Array([1, 2, 3]) },
+                { name: 'EMPTY.TXT', data: new Uint8Array(0) }, { name: 'X.TAP', data: big.subarray(0, 2048) }];
+            for (let i = 0; i < 100; i++) files.push({ name: `MANY/F${i}.BIN`, data: new Uint8Array([i]) });
+            for (const mb of [16, 32, 64, 256]) {
+                const img = buildFatImage(files, mb);
+                const a = fatRead(img, 'SYS/ESXDOS.SYS'), b = fatRead(img, 'SYS/CONFIG/A.CFG');
+                const v = new DataView(img.buffer), p = 63 * 512;
+                const total = v.getUint16(p + 19, true) || v.getUint32(p + 32, true);
+                const clusters = Math.floor((total - 1 - 2 * v.getUint16(p + 22, true) - 32) / img[p + 13]);
+                assert(img.length === mb * 1048576 && a && a.length === 100000 && a.every((x, i) => x === big[i]) &&
+                    b && hexOf(b) === '01 02 03' && fatRead(img, 'EMPTY.TXT').length === 0 &&
+                    fatRead(img, 'MANY/F99.BIN')[0] === 99 && clusters >= 4085 && clusters < 65525,
+                    `${mb} MB: every file reads back, and it is FAT16 by its cluster count`, clusters);
+            }
+            assert(/fit/.test(throws(() => buildFatImage([{ name: 'A', data: new Uint8Array(17 << 20) }], 16))),
+                'files that do not fit are refused');
+            assert(cardSizeFor([]) === 32 && cardSizeFor([{ data: { length: 60 << 20 } }]) === 128, 'the size grows with the files');
+        }
+
+        // ---- a machine ----
+        async function machine(type) {
+            const sp = new Spectrum(document.getElementById('c'), { machineType: type });
+            const roms = { '48k': ['48.rom'], '128k': ['128.rom'], 'pentagon': ['pentagon.rom'], '+3': ['plus3.rom'] }[type];
+            const bytes = await get('../roms/' + roms[0]);
+            if (!bytes) return null;
+            for (let b = 0; b * 16384 < bytes.length; b++) sp.memory.loadRom(bytes.slice(b * 16384, (b + 1) * 16384), b);
+            sp.romLoaded = true;
+            sp.updateBetaDiskPagingFlag();
+            return sp;
+        }
+        const frames = (sp, n) => { for (let i = 0; i < n; i++) sp.runFrameHeadless(); };
+        // The screen's text by the 48K ROM's font (esxDOS prints with it)
+        let font = null;
+        function screen(sp) {
+            const glyph = new Map();
+            for (let c = 0; c < 96; c++) glyph.set(hexOf(font.subarray(c * 8, c * 8 + 8)), String.fromCharCode(32 + c));
+            const rows = [];
+            for (let y = 0; y < 24; y++) {
+                let s = '';
+                for (let x = 0; x < 32; x++) {
+                    const cell = [];
+                    for (let l = 0; l < 8; l++) {
+                        const a = 0x4000 | ((y & 0x18) << 8) | (l << 8) | ((y & 7) << 5) | x;
+                        cell.push(sp.memory.read(a));
+                    }
+                    s += glyph.get(hexOf(cell)) || glyph.get(hexOf(cell.map(v => v ^ 255))) || (cell.some(v => v) ? '?' : ' ');
+                }
+                rows.push(s.trimEnd());
+            }
+            return rows.join('\n');
+        }
+        const KEYS = {}; ['zxcv', 'asdfg', 'qwert', '12345', '09876', 'poiuy', '\nlkjh', ' \x01mnb'].forEach((r, i) =>
+            [...r].forEach((k, b) => { KEYS[k] = [i, i === 0 ? b + 1 : b]; }));
+        function press(sp, keys, hold = 5, gap = 6) {
+            for (const k of keys) sp.ula.keyboardState[k[0]] &= ~(1 << k[1]);
+            frames(sp, hold);
+            for (const k of keys) sp.ula.keyboardState[k[0]] |= 1 << k[1];
+            frames(sp, gap);
+        }
+        const SYM = [7, 1], CAPS = [0, 0];
+        const SYMS = { '.': 'm', '"': 'p', ',': 'n', '*': 'b', '/': 'v', '=': 'l' };
+        const type = (sp, text) => { for (const ch of text) press(sp, SYMS[ch] ? [SYM, KEYS[SYMS[ch]]] : [KEYS[ch]]); };
+
+        async function wiring() {
+            section('in the machine');
+            const sp = await machine('48k');
+            if (!sp) { skip('no roms/48.rom'); return; }
+            sp.divmmcEnabled = true;
+            sp.updateBetaDiskPagingFlag();
+            assert(!sp._divmmcOn, 'switched on without a ROM it is not there');
+            // Ours: from $0001 write to its RAM, clear A again and leave for $0002;
+            // from $0039 (the 48K has pushed AF) back out of the interrupt
+            const rom = new Uint8Array(8192);
+            rom.set([0x00, 0x3E, 0x5A, 0x32, 0x00, 0x20, 0xAF, 0xC3, 0xF8, 0x1F], 0);
+            rom.set([0xF1, 0xFB, 0xC3, 0xFB, 0x1F], 0x39);
+            rom.set([0xC9], 0x1FFB);
+            rom.set([0xC3, 0x02, 0x00], 0x1FF8);
+            sp.divmmc.loadRom(rom);
+            sp.updateBetaDiskPagingFlag();
+            assert(sp._divmmcOn && sp.memory.divmmcOn, 'with a ROM it is fitted');
+            sp.reset();
+            frames(sp, 150);
+            assert(sp.divmmc.ram[0] === 0x5A, 'its ROM ran from the reset on');
+            assert(sp.memory.read(0x5C37) === 0x3C && sp.cpu.pc > 0x1000 && !sp.divmmc.active, 'then the 48K\'s own took over', sp.cpu.pc);
+            sp.divmmcEnabled = true; sp.betaDiskEnabled = true;
+            sp.updateBetaDiskPagingFlag();
+            assert(!sp._betaDiskPagingEnabled && !sp._isBetaDiskActive(), 'the Beta Disk stands aside for it');
+            sp.divmmc.card.insert(image(64), 'c');
+            sp.portWrite(0x00E7, 0xFE); [0x40, 0, 0, 0, 0, 0x95].forEach(b => sp.portWrite(0x12EB, b));
+            sp.portRead(0x00EB);
+            assert(sp.portRead(0xFFEB) === 1, 'the card answers through $E7 and $EB, whatever the high byte');
+            sp.divmmc.portOut(0xE3, 0x81); sp.memory.write(0x2345, 0x77);
+            const snap = sp.saveSnapshot('szx');
+            sp.divmmc.portOut(0xE3, 0x00); sp.divmmc.ram.fill(0);
+            await sp.loadSZXSnapshot?.(snap);
+            if (sp.loadSZXSnapshot) assert(sp.divmmc.active && sp.memory.read(0x2345) === 0x77, 'a quicksave brings its memory back');
+            sp.divmmcEnabled = false; sp.updateBetaDiskPagingFlag();
+            sp.zcontroller.setSlot(1); sp.portWrite(0xAB77, 1);
+            [0x40, 0, 0, 0, 0, 0x95, 0xFF, 0xFF].forEach(b => sp.portWrite(0x0157, b));
+            assert(sp.portRead(0xFF57) === 1 && (sp.portRead(0x0077) & 3) === 0, 'the Z-Controller answers on $57 and $77');
+            sp.reset();
+            assert(!sp.sdCards[0].selected, 'a reset lets go of the card');
+            sp.zcontroller.setSlot(0);
+            assert(!sp.memory.divmmcOn && sp.memory.read(0) === 0xF3, 'switched off, the ROM is the 48K\'s');
+            const sc = new Spectrum(document.getElementById('c'), { machineType: 'scorpion' });
+            sc.divmmc.loadRom(rom); sc.divmmcEnabled = true; sc.updateBetaDiskPagingFlag();
+            assert(!sc._divmmcOn, 'not on a Scorpion');
+        }
+
+        async function esxdos() {
+            section('esxDOS');
+            const zip = await get('../headless/divmmc/esxdos089.zip');
+            const rom48 = await get('../roms/48.rom');
+            if (!zip || !rom48) { skip('no headless/divmmc/esxdos089.zip or roms/48.rom'); return; }
+            font = rom48.subarray(0x3D00);
+            // the archive, and a tape of one program: 10 PRINT "HELLO CARD"
+            const line = [0x00, 0x0A, 14, 0, 0xF5, 0x22, ...[...'HELLO CARD'].map(c => c.charCodeAt(0)), 0x22, 0x0D];
+            const block = (flag, d) => { const b = [flag, ...d]; b.push(b.reduce((x, y) => x ^ y, 0)); return [b.length & 255, b.length >> 8, ...b]; };
+            const tap = new Uint8Array([...block(0, [0, ...[...'hello     '].map(c => c.charCodeAt(0)), line.length, 0, 10, 0, line.length, 0]), ...block(255, line)]);
+            const got = await readCardFiles([{ name: 'esxdos089.zip', data: zip }, { name: 'H.TAP', data: tap }]);
+            assert(got.rom && got.rom.length === 8192 && got.files.some(f => /^SYS\/ESXDOS\.SYS$/i.test(f.name)) &&
+                got.files.some(f => f.name === 'H.TAP'), 'the archive gives the ROM and the files for a card');
+            const img = buildFatImage(got.files, cardSizeFor(got.files));
+            for (const type of ['48k', '128k', 'pentagon', '+3']) {
+                const sp = await machine(type);
+                if (!sp) { skip('no ROM for ' + type); continue; }
+                sp.divmmc.loadRom(got.rom);
+                sp.divmmc.card.insert(img.slice(), 'card');
+                sp.divmmcEnabled = true;
+                sp.updateBetaDiskPagingFlag();
+                sp.reset();
+                let boot = '';
+                const up = () => /ESXDOS\.SYS.*\[OK\]/i.test(boot) && /NMI\.SYS.*\[OK\]/i.test(boot);
+                for (let i = 0; i < 150 && !up(); i++) { frames(sp, 2); boot = screen(sp); }
+                // RTC.SYS is an [ERROR] here: there is none in the archive
+                assert(up(), type + ': boots, its system files load from the card', '\n' + boot);
+                if (type !== '48k') continue;
+                frames(sp, 250);
+                type48(sp, got);
+                await new Promise(r => setTimeout(r));
+            }
+        }
+
+        function type48(sp) {
+            press(sp, [KEYS['\n']]);
+            type(sp, '.ls'); press(sp, [KEYS['\n']]); frames(sp, 100);
+            let s = screen(sp);
+            assert(/BIN/i.test(s) && /SYS/i.test(s), '.ls lists the card', '\n' + s);
+            sp.reset(); frames(sp, 500);
+            type(sp, '.tapein h.tap'); press(sp, [KEYS['\n']]); frames(sp, 60);
+            press(sp, [KEYS.j]); type(sp, '""'); press(sp, [KEYS['\n']]);
+            frames(sp, 200);
+            s = screen(sp);
+            assert(/HELLO CARD/.test(s) || /Program: hello/.test(s), '.tapein and LOAD "" load a tape off the card', '\n' + s);
+            const before = sp.divmmc.card.modified;
+            sp.reset(); frames(sp, 500);
+            type(sp, '.mkdir new'); press(sp, [KEYS['\n']]); frames(sp, 100);
+            const made = fatRead(sp.divmmc.card.image, 'NEW');
+            assert(!before && sp.divmmc.card.modified && made !== null, '.mkdir writes to the card, and FAT holds it', '\n' + screen(sp));
+            sp.triggerDivmmcNmi(); frames(sp, 100);
+            s = screen(sp);
+            assert(/BIN/.test(s) && /H.*TAP/i.test(s), 'NMI opens the browser', '\n' + s);
+        }
+
+        async function main() {
+            try {
+                cardProtocol(); boardTests(); zcTests(); fatTests();
+                await wiring();
+                await esxdos();
+            } catch (e) { assert(false, 'exception', e.stack || e); }
+            finished = true;
+            render();
+        }
+        main();
+    </script>
+</body>
+</html>

@@ -3099,7 +3099,7 @@ import { API, API_VERSION, API_CATEGORIES, buildCapabilities, checkRequired } fr
     });
     
     // Input & Mouse Settings (extracted to ui/input-settings.js)
-    const { saveInputSettings, updateBetaDiskStatus, updatePlusDStatus, updateIF1Status, updateOpusStatus, updateDidaktikStatus, updateHcIf1Status, updateTkmemStatus, updateMouseStatus, gamepadAPI, bootAPI } =
+    const { saveInputSettings, updateBetaDiskStatus, updatePlusDStatus, updateIF1Status, updateOpusStatus, updateDidaktikStatus, updateHcIf1Status, updateTkmemStatus, updateMouseStatus, updateDivmmcStatus, insertSdCard, gamepadAPI, bootAPI } =
         initInputSettings({
             getSpectrum: () => spectrum,
             getCanvas: () => canvas,
@@ -3120,6 +3120,7 @@ import { API, API_VERSION, API_CATEGORIES, buildCapabilities, checkRequired } fr
         updateOpusStatus();
         updateDidaktikStatus();
         updateHcIf1Status();
+        updateDivmmcStatus();
         updateMouseStatus();   // the HC-2000 takes the Kempston mouse away
     }
 
@@ -3313,7 +3314,8 @@ import { API, API_VERSION, API_CATEGORIES, buildCapabilities, checkRequired } fr
             openDebuggerPanel, updateCanvasSize,
             loadRomsForMachineType,
             showRomModal, isRomModalVisible,
-            setDisasm: (v) => { disasm = v; }
+            setDisasm: (v) => { disasm = v; },
+            insertSdCard
         }));
     // the disk set for drive A (ui/disk-set-ui.js), for the tests and the console
     window.zxDiskSet = diskSetAPI;
