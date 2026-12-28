@@ -633,6 +633,21 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **Writing:** `SAVE "name.B1"`, `SAVE "name.C1"CODE start,length` and `ERASE "name.B1",` go to the image in memory; **Save → Media** gives the `.img` back. There is no blank disk: LKDOS formats with a program (`FORMAT.Bl` on its system disk), not tried here.
 - **Not done:** the RAM disk (port 7, DOCK), the NMI button, LKDOS disks in the Explorer, save states with the cartridge's RAM. `tests/larken-test.html`.
 
+## Aerco FD-68 (RP/M)
+
+`core/aerco.js`, `core/aerco-boot.js`, `core/loaders/disk-aerco.js`, after Aerco's schematics and manual (archive.org) and the driver on its RP/M disk. **Settings → Machines → Disk interfaces → Aerco FD-68**; TC2068 only, whose ROM is byte for byte the TS2068's.
+
+- **Ports:** A5 = 0, A12-A10 pick the part. `$ECDF` out is the latch: bits 0-3 drives A-D, 4 data separator, 5 motor (and READY), 6 density (0 = MFM), 7 the first 8KB of the DOCK (0 EPROM, 1 RAM); a reset clears it, reading it sets every bit. `$F0DF`-`$F3DF`: a WD1797.
+- **Memory:** 64KB of RAM are the whole DOCK bank, switched by HSR (`$F4`) as ever. A `.dck` cartridge is refused meanwhile, as the machine would not see it.
+- **WD1797** (`Wd1797` in `core/wd1770.js`): the side is bit 1 of a Type II or III command, status bit 7 is Not Ready, the motor is the board's.
+- **DRQ pulls /NMI.** The schematics leave the line out, but RP/M has no other way to take a byte: `INI / INC B / RETN` at `$0066`, and `INI` made `OUTI` for writing. `drqRose()` is asked after every instruction. Write Track asks for its first byte one byte time after the command: with no delay the NMI comes while FORMAT68 still has the command port in BC.
+- **No EPROM.** No dump of Aerco's 8KB EPROM has been found. `core/aerco-boot.js` is a loader of our own that gives an RP/M disk what its boot code uses: `$355C` (read to the track's end), `$35A5` (a delay), `$3FEB` (side) and the drive table at `$3FE2` (bits 0-1 step rate, 2-3 tracks: 35 / 40 / 76 / 80, 5 motor, 7 double-sided). It also puts the ROM's keyboard variables in L mode; in K mode RP/M gets keywords for letters. No disk, or not an RP/M one: BASIC. A real EPROM would go in as `roms/aerco-fd68.rom` or by **Load ROM**; that is untried.
+- **Disks:** `.img`. **RP/M has 5 sectors of 1024 bytes a track**, DOS 10 of 512; a dump does not say which, the boot sector does. DOS disks may be dumped with the sides one after the other: told by the names at the start of the files' tracks, and saved as they came. The Disk tab lists both kinds. **Blank RP/M disk** is a data disk, as FORMAT68 leaves it.
+- **RP/M keyboard:** the same key twice in a row counts only when it is held a little; its BIOS does that.
+- **Checked with** the RP/M distribution disk (not shipped): `DIR`, `DUMP`, `SAVE`, RPMPIP to drive B, TED, Z8E, FORMAT68 with system tracks and a start from the disk it made.
+- **Not with Oliger or Larken** (the same ports; ticking one unticks the other), and the other disk interfaces are off meanwhile.
+- **Not done:** Aerco's BASIC DOS (needs the EPROM), 256KB, the RS-232 and printer ports, 80-track drives in the loader's table, the disks in the Explorer or in a saved project, save states with the DOCK RAM. `tests/aerco-test.html`.
+
 ## SD cards: DivMMC (esxDOS) and Z-Controller
 
 `core/divmmc.js` (the board), `core/sdcard.js` (the card), `core/fat-image.js` (a card made of files). The interfaces are in **Settings → Machines → Disk interfaces**, the cards in **Settings → Drive**. The DivMMC's ROM is `ESXMMC.BIN` of the esxDOS archive (8KB); it is not shipped here, since esxDOS states no licence. As `roms/esxmmc.bin` it loads by itself.

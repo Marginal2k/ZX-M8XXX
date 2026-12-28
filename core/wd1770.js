@@ -3,7 +3,7 @@
  * @license GPL-3.0-or-later
  *
  * For interfaces that leave INTRQ and DRQ unconnected and only poll the chip
- * (JLO SAFE here, core/oliger.js). Their ROMs lean on what the chip does in
+ * (JLO SAFE here, core/oliger.js), and, as Wd1797 below, for the Aerco FD-68. Their ROMs lean on what the chip does in
  * TIME: SAFE reads a track with one multi-sector command, waits until the
  * sector register moves past the last sector while BUSY is still set, and only
  * then stops the chip. A controller that finishes a command at once drops BUSY
@@ -160,6 +160,11 @@ export class Wd1770 {
             this._due = Infinity; this._then = null;
             fn(t);
         }
+        this._idle(now);
+    }
+
+    /** The 1770 stops the motor by itself */
+    _idle(now) {
         if (this.motor && !this.busy && now - this._idleSince >= MOTOR_OFF_REVS * this._rev()) {
             this.motor = false; this._spunUp = false;
         }
@@ -276,6 +281,11 @@ export class Wd1770 {
         return Math.ceil((t - at) / rev) * rev + at;
     }
 
+    /** When byte `offset` of a sector passes, its whole ID field having passed after `t` too */
+    _afterId(disk, slot, offset, t) {
+        return this._whenAt(disk, slot, ID_AT, t) + (offset - ID_AT) * byteTStates(this._rev());
+    }
+
     /** The next ID field to come round */
     _nextId(t) {
         const under = this._track();
@@ -328,7 +338,7 @@ export class Wd1770 {
         const found = this._wanted();
         if (!found) { this._notFound(t); return; }
         const { disk, slot, bytes } = found;
-        this._stream(bytes, this._whenAt(disk, slot, DATA_AT, t), 2, (t1) => {
+        this._stream(bytes, this._afterId(disk, slot, DATA_AT, t), 2, (t1) => {
             if (!multi) { this._finish(t1); return; }
             this.sector = (this.sector + 1) & 0xFF;
             this._readSector(true, t1);
@@ -348,7 +358,7 @@ export class Wd1770 {
         const { disk, head, slot, bytes: { length } } = found;
         const { side, sector } = this;
         const byteT = byteTStates(this._rev());
-        const askAt = this._whenAt(disk, slot, WRITE_DRQ_AT, t);
+        const askAt = this._afterId(disk, slot, WRITE_DRQ_AT, t);
         const dataAt = askAt + (DATA_AT - WRITE_DRQ_AT) * byteT;
         const bytes = new Uint8Array(length);
         const next = (i) => this._at(dataAt + i * byteT, (t1) => {
@@ -371,7 +381,6 @@ export class Wd1770 {
     }
 
     _writeTrack(t) {
-        this._bits |= DRQ;                          // the first byte, wanted by the index
         const begin = (t1) => {
             const source = this._source();
             if (!source) { this._afterRevs(t1, 1, begin); return; }
@@ -396,8 +405,13 @@ export class Wd1770 {
             };
             next(0);
         };
-        const rev = this._rev();
-        this._at(Math.floor(t / rev) * rev + rev, begin);
+        // The first byte is wanted by the index. The chip takes a moment to ask: with
+        // DRQ on /NMI (Aerco) the program is still in the routine that sent the command
+        const rev = this._rev(), byteT = byteTStates(rev);
+        this._at(t + byteT, (t1) => {
+            this._bits |= DRQ;
+            this._at(Math.ceil((t1 + 3 * byteT) / rev) * rev, begin);
+        });
     }
 
     _readAddress(t) {
@@ -432,5 +446,50 @@ export class Wd1770 {
         if (!this._source()) { this._afterRevs(t, 1, (t1) => this._readTrack(t1)); return; }
         const rev = this._rev();
         this._stream(raw, Math.floor(t / rev) * rev + rev, 0, (t1) => this._finish(t1));
+    }
+}
+
+/**
+ * WD1797, as the Aerco FD-68 has it (core/aerco.js). What differs from the 1770:
+ *   - no motor of its own: the board turns it, and that line is READY too. Status
+ *     bit 7 is Not Ready, and a Type II or III command then ends at once;
+ *   - bit 1 of a Type II or III command is the side (the SSO pin);
+ *   - bit 3 of a Type II command says how the ID's length code is read. Everything
+ *     here sets it (the IBM lengths), so it is not looked at;
+ *   - h of a Type I command loads the head and says nothing of a spin-up.
+ */
+export class Wd1797 extends Wd1770 {
+    reset() { super.reset(); this._drq = false; }
+
+    /** The board's motor line, READY on the chip */
+    setMotor(on) { this._run(); this.motor = on; }
+
+    _idle() {}
+
+    _status() { return super._status() ^ MOTOR; }
+
+    _command(cmd) {
+        if (this.busy || (cmd & 0xF0) === 0xD0) { super._command(cmd); return; }
+        const now = this._now();
+        this._bits = BUSY;
+        this._type1 = !(cmd & 0x80);
+        if (this._type1) {
+            this._spunUp = !!(cmd & 0x0C);          // head loaded
+            this._typeI(cmd, now);
+            return;
+        }
+        if (!this.motor) { this._finish(now); return; }
+        this.side = (cmd >> 1) & 1;
+        if (cmd & 0x04) this._at(now + this._ms(SETTLE_MS), (t) => this._transfer(cmd, t));
+        else this._transfer(cmd, now);
+    }
+
+    /** For a board with DRQ on the CPU's /NMI, after every instruction: has DRQ just risen? */
+    drqRose() {
+        if (this._due <= this._now()) this._run();
+        const drq = !this._type1 && (this._bits & DRQ) !== 0;
+        const rose = drq && !this._drq;
+        this._drq = drq;
+        return rose;
     }
 }

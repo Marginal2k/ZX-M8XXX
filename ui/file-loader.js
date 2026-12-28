@@ -6,6 +6,7 @@ import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { Fdd3000 } from '../core/fdd3000.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
 import { OligerLoader } from '../core/loaders/disk-oliger.js';
+import { AercoLoader } from '../core/loaders/disk-aerco.js';
 import { createDiskSet, setFiles } from './disk-set-ui.js';
 
 export function initFileLoader({
@@ -112,6 +113,7 @@ export function initFileLoader({
         kdi: ['kdi', 'dsk'],           // Kempston Disc (x128's .kdi are EDSK)
         oliger: ['img'],               // Oliger 2068 (JLO SAFE)
         larken: ['img'],               // Larken (LKDOS)
+        aerco: ['img'],                // Aerco FD-68 (its DOS, RP/M)
         trd: ['trd', 'scl', 'udi'],
         mgt: ['mgt', 'img'],
         mdr: ['mdr'],
@@ -157,6 +159,10 @@ export function initFileLoader({
             // Alone too: the LKDOS cartridge covers the same addresses. No blank
             // disk: LKDOS's FORMAT is a program on its system disk
             systems.push({ id: 'larken', name: 'Larken', blankLabel: null, drives: 4, firstNumber: 0 });
+            return systems;
+        }
+        if (spectrum._aercoOn) {
+            systems.push({ id: 'aerco', name: 'Aerco', blankLabel: 'Blank RP/M disk', drives: 4 });
             return systems;
         }
         if (spectrum.profile.betaDiskDefault || (spectrum.betaDiskEnabled && spectrum.memory.hasTrdosRom()) ||
@@ -398,6 +404,7 @@ export function initFileLoader({
                 : result.diskType === 'kdi' ? 'kdi'
                 : result.diskType === 'oliger' ? 'oliger'
                 : result.diskType === 'larken' ? 'larken'
+                : result.diskType === 'aerco' ? 'aerco'
                 : 'beta';
             updateMediaIndicator(fileName, 'disk', drv);
             mediaCatalogAPI.buildDiskCatalog(drv, ctrl);
@@ -470,6 +477,14 @@ export function initFileLoader({
             const drv = result._driveIndex || 0;
             if (!spectrum.isRunning()) spectrum.start();
             showMessage(`Disk inserted in Larken drive ${drv}: ${result.diskName} (${result.fileCount} files). RANDOMIZE USR 100: CAT "", lists it`);
+        } else if (result.diskInserted && result.diskType === 'aerco') {
+            const drv = result._driveIndex || 0;
+            // a system disk in A starts the way it does on the machine, at a reset;
+            // not under an RP/M that is already running
+            const starts = result.bootable && drv === 0 && !(spectrum.memory.timexHsr && spectrum.aerco.latch & 0x80);
+            if (starts) spectrum.reset();
+            if (!spectrum.isRunning()) spectrum.start();
+            showMessage(aercoMessage(result, starts ? 'RP/M is starting' : ''), result.needsRom ? 'error' : undefined);
         } else if (result.diskInserted && result.diskType === 'opd') {
             // OPD disk inserted into the Opus Discovery
             const opdDrive = result._driveIndex || 0;
@@ -1066,6 +1081,8 @@ export function initFileLoader({
             result = spectrum.loadD80Image(DidaktikLoader.createBlankD80('BLANK'), '[blank]', driveIndex & 0x01);
         } else if (sys.id === 'oliger') {
             result = spectrum.loadOligerImage(OligerLoader.createBlank(), '[blank]', driveIndex);
+        } else if (sys.id === 'aerco') {
+            result = spectrum.loadAercoImage(AercoLoader.createBlankRpm(), '[blank]', driveIndex);
         }
         if (result) handleDiskOnlyInserted(result, '[blank]');
     });
@@ -1079,6 +1096,12 @@ export function initFileLoader({
         loadDiskFileInput.accept = diskAcceptFor(getActiveDiskSystem());
         loadDiskFileInput.click();
     });
+
+    function aercoMessage(result, note) {
+        const letter = String.fromCharCode(65 + (result._driveIndex || 0));
+        if (result.needsRom) note = 'this is a disk of Aerco\'s BASIC DOS, which needs the board\'s EPROM (aerco-fd68.rom)';
+        return `Disk inserted in Aerco ${letter}: ${result.diskName} (${result.fileCount} files)` + (note ? '. ' + note[0].toUpperCase() + note.slice(1) : '');
+    }
 
     function handleDiskOnlyInserted(result, fileName) {
         if (!result.diskInserted) return false;
@@ -1115,6 +1138,7 @@ export function initFileLoader({
             : result.diskType === 'kdi' ? 'kdi'
             : result.diskType === 'oliger' ? 'oliger'
             : result.diskType === 'larken' ? 'larken'
+            : result.diskType === 'aerco' ? 'aerco'
             : 'beta';
         updateMediaIndicator(fileName, 'disk', drv);
 
@@ -1140,6 +1164,9 @@ export function initFileLoader({
             showMessage(`Disk inserted in Oliger drive ${drv}: ${result.diskName} (${result.fileCount} files)`);
         } else if (result.diskType === 'larken') {
             showMessage(`Disk inserted in Larken drive ${drv}: ${result.diskName} (${result.fileCount} files)`);
+        } else if (result.diskType === 'aerco') {
+            showMessage(aercoMessage(result, result.bootable && drv === 0 ? 'reset the machine to start RP/M' : ''),
+                result.needsRom ? 'error' : undefined);
         } else if (result.diskType === 'mdr') {
             showMessage(`Cartridge inserted in Microdrive ${drv + 1}: ${result.diskName} (${result.fileCount} files)`);
         } else {

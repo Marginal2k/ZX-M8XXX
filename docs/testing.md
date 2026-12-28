@@ -484,6 +484,12 @@ With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT 
 
 With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`, `LOAD` of a program and of 6000 bytes of code compared one by one, on a 42 x 2, an 80 x 1 and a 40 x 1 disk with its empty side, `GOTO 1`, `CAT` with no disk, `SAVE` and `ERASE` checked on the image's bytes and by loading back, and a write-protected `SAVE`. Everything is written to copies in memory. It counts read commands, since **LKDOS retries quietly**. Loading code takes four for two blocks: the catalogue, the first block twice, the second. Real disks, the `AUTOSTART` menu, L3F and O3 come from `headless/larken/` and are skipped when absent.
 
+## `tests/aerco-test.html`
+
+**The Aerco FD-68.** The units need no files: our loader's bytes against its source assembled on the spot, `Wd1797` (side by command bit, Not Ready, one DRQ edge a byte, 1024-byte sectors), the board's decoding and latch, and both kinds of disk made in the suite.
+
+With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B.
+
 ## `tests/kempdisc-test.html`
 
 **The Kempston Disc Interface and the K-DOS file system.** 34 asserts, none of which needs a ROM — which is the whole point of how this suite ended up shaped the way it is.
