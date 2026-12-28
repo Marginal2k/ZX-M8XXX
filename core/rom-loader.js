@@ -7,6 +7,7 @@
 import { getMachineProfile } from './machines.js';
 import { OLIGER_ROM_FILE } from './oliger.js';
 import { LARKEN_ROM_FILE } from './larken.js';
+import { AERCO_ROM_FILE } from './aerco.js';
 import { storageGet } from './utils.js';
 
 // Page the ROMs for `machineType` from romData into `spec`. Returns false when
@@ -72,6 +73,11 @@ export function applyRoms(spec, machineType, romData) {
     if (spec.larken && spec.larkenEnabled && romData[LARKEN_ROM_FILE]) {
         try { spec.larken.loadRom(new Uint8Array(romData[LARKEN_ROM_FILE])); }
         catch (e) { console.warn('[Larken] ' + e.message); }
+    }
+    // Aerco FD-68: its EPROM if there is one; without it our own RP/M loader is in
+    if (spec.aerco && spec.aercoEnabled && romData[AERCO_ROM_FILE]) {
+        try { spec.aerco.loadRom(new Uint8Array(romData[AERCO_ROM_FILE])); }
+        catch (e) { console.warn('[Aerco] ' + e.message); }
     }
     // DivMMC: esxDOS, under the name it has in its own archive
     if (spec.divmmc && spec.divmmcEnabled && romData['esxmmc.bin']) {
@@ -153,6 +159,7 @@ export async function fetchRoms(spec, machineType, romData, base = 'roms/') {
     if (spec.kempdiscEnabled) wanted.push(spec.kempdiscRomFile);
     if (spec.oligerEnabled) wanted.push(OLIGER_ROM_FILE);
     if (spec.larkenEnabled) wanted.push(LARKEN_ROM_FILE);
+    if (spec.aercoEnabled) wanted.push(AERCO_ROM_FILE);
     if (spec.divmmcEnabled) wanted.push('esxmmc.bin');
     if (profile.pagingModel === 'hc2000') wanted.push('hc-if1.rom');   // built-in HC IF1
     await Promise.all(wanted.map(maybe));

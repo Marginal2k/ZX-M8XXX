@@ -31,6 +31,7 @@ export function diskController(result) {
         : result.diskType === 'kdi' ? 'kdi'
         : result.diskType === 'oliger' ? 'oliger'
         : result.diskType === 'larken' ? 'larken'
+        : result.diskType === 'aerco' ? 'aerco'
         : 'beta';
 }
 
@@ -57,6 +58,10 @@ export function writtenDisk(sp, ctrl, name) {
         case 'larken': {
             const { disk } = sp.larken.fdc.drives[0];
             return disk && disk.modified ? { data: new Uint8Array(sp.loadedLarkenDisks[0].data), ext: 'img' } : null;
+        }
+        case 'aerco': {
+            const { disk } = sp.aerco.fdc.drives[0];
+            return disk && disk.modified ? { data: new Uint8Array(sp.loadedAercoDisks[0].data), ext: 'img' } : null;
         }
         case 'if1': {
             const drv = sp.microdrive && sp.microdrive.drives && sp.microdrive.drives[0];

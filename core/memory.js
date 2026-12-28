@@ -700,7 +700,7 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
                 return;
             }
 
-            if (addr < SLOT1_START) {
+            if (addr < SLOT1_START && !this.timexHsr) {
                 // Pentagon 1024 / Scorpion: RAM page 0 mapped over ROM is writable
                 if (this.ramInRomMode || this.scorpionRamInRomMode) {
                     this.ram[0][addr] = val;
@@ -715,6 +715,7 @@ const PROF_PLANE_MAP = [0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 0, 1, 1, 0, 1, 0];
                 if (c && c.writable) c.data[addr & 0x1FFF] = val;
                 return;
             }
+            if (addr < SLOT1_START) return;         // a Timex's HOME ROM
             if (this.profile.ramPages === 1) {
                 if (this.gamaBank && addr >= SLOT2_START) {
                     this.gamaBank1[addr - SLOT2_START] = val;          // Didaktik Gama bank 1

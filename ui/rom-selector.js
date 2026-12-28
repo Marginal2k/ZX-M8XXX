@@ -322,7 +322,7 @@ export function initRomSelector({ getSpectrum, getShowMessage, labelManager, get
             romPaths.push({ path: 'roms/didaktik.rom', file: 'didaktik.rom' });
         }
         // Timex FDD 3000: interface ROMs and the station's boot ROM
-        for (const f of ['fdd3stavi.rom', 'fdd3timex.rom', 'fdd3000-boot.rom', 'kdos21.rom', 'kdos20.rom', 'kdos21it.rom', 'kdos21-128a6.rom', 'kdos21-a6j.rom', 'kdos21-a1j.rom', 'jlo-safe265.rom', 'larken-l3.rom']) {
+        for (const f of ['fdd3stavi.rom', 'fdd3timex.rom', 'fdd3000-boot.rom', 'kdos21.rom', 'kdos20.rom', 'kdos21it.rom', 'kdos21-128a6.rom', 'kdos21-a6j.rom', 'kdos21-a1j.rom', 'jlo-safe265.rom', 'larken-l3.rom', 'aerco-fd68.rom']) {
             if (!seen.has(f)) romPaths.push({ path: 'roms/' + f, file: f });
         }
         // DivMMC: esxDOS
@@ -505,6 +505,10 @@ export function initRomSelector({ getSpectrum, getShowMessage, labelManager, get
             romData['larken-l3.rom'] = data;
             updateRomStatus();
             showMessage('LKDOS ROM loaded');
+        } else if (name.includes('aerco') && data.byteLength === 8192) {
+            romData['aerco-fd68.rom'] = data;
+            updateRomStatus();
+            showMessage('Aerco FD-68 EPROM loaded');
         } else if (name.includes('jlo-safe') || name === 'safesrc.bin') {
             romData['jlo-safe265.rom'] = data;
             updateRomStatus();
