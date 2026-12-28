@@ -484,6 +484,10 @@ One assert is there because esxDOS hung on it: it lets go of chip select between
 
 **What waits for the ROM.** K-DOS is an 8KB firmware no emulator distribution ships (MAME alone supports the board, and ships CRCs), so the sections that boot it skip: the ROM booting and printing its copyright, the drive test, real `.kdi` games, and the 128A6 board on a 128K. `disk-boot-test` carries the interface's required section and, until the ROM arrives, asserts the two things that do not need it — that `allInterfacesOff` really switches a board that pages in **at reset** off, and that switching it on with no ROM leaves `$0000` as the Spectrum's own.
 
+## `tests/neogs-test.html`
+
+**The NeoGS** (`core/neogs.js`), 64 asserts. The card on its own: paging in both NOROM modes, RAMRO, EXPAG and the 2MB mirror; the four clocks against a timer that must not follow them; the interrupt vectors; the mailbox; the channel mixes; ZX DMA with its one-byte lag, carry through 64KB, the 2MB reach, /WAIT at 3.5 and 14 MHz and the dropped byte; a damaged state refused. Then in a Pentagon, with a program on each side: 4096 bytes read and 256 written by `LDIR`, the debugger's reads moving nothing, the card's code run across the ROM's tape addresses (with a check that the save trap would cut it short), an SZX round trip with the DMA running, the Spectrum's reset, and every value of `OUT ($B3),A` with the Gluk clock on. The outside oracle is the firmware: 1.11 and 2.0x report the RAM fitted. It needs `roms/neogs111.rom` and `roms/neogs208.rom` for that part and skips it without them.
+
 ## `tests/gs-test.html`
 
 **General Sound**, which is a computer rather than a chip. 32 asserts, and the interesting thing about them is that this suite has an **outside oracle**: the card's own firmware, which boots, tests its RAM and reports what it found.

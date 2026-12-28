@@ -171,10 +171,18 @@ export async function create(container, opts = {}) {
     async function loadRoms(type) {
         await fetchRoms(spectrum, type, romData, romBase);
         if (spectrum.gsOn && !spectrum.gs.rom) {
-            try {
-                const r = await fetch(romBase + spectrum.gsRomFile);
-                if (r.ok) spectrum.setGs(true, spectrum.gs.ramKB, new Uint8Array(await r.arrayBuffer()));
-            } catch (e) { /* plays without it */ }
+            // a NeoGS plays what a General Sound does: without its ROM, that one
+            const cards = [[spectrum.gsModel, spectrum.gsRomFile]];
+            if (spectrum.gsModel === 'neogs') cards.push(['gs', 'gs105b.rom']);
+            for (const [model, file] of cards) {
+                try {
+                    const r = await fetch(romBase + file);
+                    if (!r.ok) continue;
+                    spectrum.setGs(true, null, new Uint8Array(await r.arrayBuffer()), model);
+                    spectrum.gsRomFile = file;
+                    break;
+                } catch (e) { /* plays without it */ }
+            }
         }
         applyRoms(spectrum, type, romData);
     }

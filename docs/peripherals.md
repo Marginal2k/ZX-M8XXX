@@ -555,7 +555,22 @@ Machines `tk90x` and `tk95` (group Microdigital; ROMs `roms/tk90x.rom`, MAME's C
 - **Reset:** a Spectrum reset leaves the card running — it has its own reset line (`$33` bit 7, as in Unreal with `GSReset=0`) — so a program started after a reset finds it past its RAM test (0.5 s on 128KB, 2.5 s on 512KB, 10 s on 2MB). Switching it on in Settings is the power-on.
 - **Checked:** all three firmwares boot, test their own RAM and answer command `$23` (pages) and `$20` (free RAM) correctly — 128KB, 512KB and 2MB on gs105b, and gs104 and gs105a at 128KB, each also carrying its own version stamp after the entry jump (`F3 C3 48 01`, then `04 01` or `05 01`). That is an outside oracle: the firmware decides those numbers, not us. `tests/gs-test.html`.
   - Marginal2k also reports SeaDragon (TR-DOS, Pentagon) uploading its module and playing, with the card in IM 2 and 768 interrupts a Pentagon frame; not checked here.
-- **Not done:** snapshots do not keep the card; there is no stereo cross-feed option (Unreal mixes 50% across).
+- **Not done:** snapshots do not keep the card (they do a NeoGS); there is no stereo cross-feed option (Unreal mixes 50% across).
+
+## NeoGS
+
+`core/neogs.js`. **Settings → Audio → GS**, the card set to *NeoGS*, with its 512KB flash image (`roms/neogs111.rom` or `neogs208.rom`, gitignored) and 2 or 4MB of RAM. It takes the General Sound's place and its ports; each card keeps its own ROM and RAM settings.
+
+- **Sources:** NedoPC's FPGA sources (Verilog, mirrored at `github.com/tslabs/neogs`; no licence file) for the behaviour, with the accounts of unreal-ng and pico-speccy (both GPL-3.0 with no "or later"). No code or text of theirs is used.
+- **The card:** a Z80 at 10, 12, 20 or 24 MHz (GSCFG0 bits 5-4; 10 after a reset), four 16KB windows with a page register each, flash or RAM in them (NOROM), pages 0-1 write-protected by RAMRO. The timer is 37.5 kHz from the crystal, whatever the Z80's clock, with a divider. Four channels, eight, or four with a volume for each side; the output is AC-coupled, so a channel left standing at a level fades.
+- **ZX DMA:** while the card has it on, a Spectrum read from `$0000-$3FFF` with ROM paged there, opcode fetches too, returns a byte of the card's RAM, and a write stores one; the address moves on by one. **A read gets the byte fetched by the read before it**, so the first is junk. The address registers hold 22 bits, but the DMA reaches the lower 2MB only. A byte not yet there holds the Spectrum with /WAIT; an access the other way round drops it instead.
+- **How it is wired:** `_neoWindow` swaps `cpu.memory` for `_neoMemory` while the card's DMA is selected or running, and for 3 frames after the Spectrum used the card's ports. So the machine without a NeoGS pays nothing, and the debugger, which reads `Spectrum.memory`, moves no DMA address.
+- **Reset:** the Spectrum's reset takes the card with it, as with jumper J1 fitted. Otherwise a DMA left on would hide the ROM and the Spectrum would never start.
+- **The ROM traps:** the tape and TR-DOS traps go by address (`$0556`, `$04C2`...). They are off while the DMA runs (`_neoCode`), when that address holds the card's code. Elite ZX runs 1.5KB from `$0000`; the traps cut it short and spoiled the picture.
+- **`OUT ($B3),A` and the Gluk clock:** the instruction puts A on A15-A8 and the Gluk decodes A15-A12 and A3 only, so it took data bytes `$Bx` and `$Dx`. The General Sound's ports are now left out of the clock's decode; this was wrong with a plain General Sound too.
+- **Snapshots:** an SZX keeps the whole card (`M8NG`), read back while a NeoGS is on. The ROM is not in it.
+- **Checked:** firmware 1.11 and 2.0x boot and answer `$23` with `$3E` (2MB) and `$7E` (4MB). KERN passes its own ZX DMA test and plays. Elite ZX (`elite-zx-gs`), whose view the card draws and the Spectrum runs as code from `$0000`: the screen equals the card's copy byte for byte after every game frame, at 12.5 frames a second after the launch, as in unreal-ng. The NeoGS-8CH demo measures 1.80 s through the port and 0.44 s through ZX DMA, as in unreal-ng. `tests/neogs-test.html`.
+- **Not done:** the SD slot (reads as empty), the MP3 chip and the DMA modules of those two, and programming the flash. The DMA's own delays (8 clocks for a read, 5 for a write, 6 lost by the card) are counted from the Verilog, not measured on a board.
 
 ## Didaktik Gama (80KB)
 

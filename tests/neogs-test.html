@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>NeoGS Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>NeoGS Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // NeoGS (core/neogs.js): the card's paging, clocks, interrupts, sound and
+        // ZX DMA; then the real firmware, and DMA by a real Spectrum program.
+        import { NeoGS } from '../core/neogs.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+
+        const hex = (v) => '$' + v.toString(16);
+        // A card with a 512KB ROM whose every page holds its own number, and
+        // `code` at address 0
+        function card(ramKB = 2048, code = [0x18, 0xFE]) {
+            const g = new NeoGS(ramKB);
+            const rom = new Uint8Array(524288);
+            for (let p = 0; p < 32; p++) rom.fill(p, p * 16384, (p + 1) * 16384);
+            rom.set(code, 0);
+            g.loadRom(rom);
+            g.reset();
+            return g;
+        }
+
+        function units() {
+            section('memory');
+            let g = card();
+            assert(g._read(0) === 0x18 && g._read(0x8000) === 0x18, 'reset: flash page 0 at $0000');
+            g._out(0x00, 3);
+            assert(g._read(0x8000) === 6 && g._read(0xC000) === 7, 'MPAG 3: flash pages 6 and 7 (a 32KB pair)');
+            g._out(0x20, 5); g._out(0x22, 33);
+            assert(g._read(0x0000) === 5 && g._read(0x8000) === 1, '$20-$23: a page for each window; the flash has 32');
+            g._write(0x4000, 0xA5);
+            assert(g.ram[3 * 16384] === 0xA5, 'window 1 is RAM even with NOROM = 0 (page 3 after reset)');
+            g._write(0x8000, 0x77);
+            assert(g._read(0x8000) === 1, 'a write to the flash does nothing');
+            g._out(0x0F, 0x01);
+            g._out(0x20, 10); g._write(0x0000, 0x5A);
+            assert(g.ram[10 * 16384] === 0x5A, 'NOROM: RAM in every window');
+            g._out(0x20, 138);
+            assert(g._read(0x0000) === 0x5A, '2MB: page 138 is page 10 again');
+            const g4 = card(4096);
+            g4._out(0x0F, 0x01); g4._out(0x20, 10); g4._write(0, 0x5A); g4._out(0x20, 138);
+            assert(g4._read(0) === 0, '4MB: page 138 is its own');
+            g._out(0x0F, 0x03);
+            g._out(0x23, 1); g._write(0xC000, 0x99); g._out(0x23, 2); g._write(0xC001, 0x98);
+            assert(g.ram[16384] === 0 && g.ram[2 * 16384 + 1] === 0x98, 'RAMRO guards pages 0-1, in any window, and no others');
+            g._out(0x0F, 0x09);
+            g._out(0x00, 0x81); g._out(0x10, 0x05);
+            assert(g.pg[2] === 0x03 && g.pg[3] === 0x0A, 'EXPAG: MPAG and MPAGEX set one window each, bit 7 lowest', `${g.pg[2]} ${g.pg[3]}`);
+
+            section('clocks and interrupts');
+            const cycles = (cfg) => { const c = card(); c._out(0x0F, cfg); c.syncTo(70000); return c; };
+            for (const [cfg, mhz] of [[0x00, 24], [0x10, 12], [0x20, 20], [0x30, 10]]) {
+                const c = cycles(cfg);
+                assert(Math.abs(c.cpu.tStates - 20000 * mhz) < 30 && c._ticks === 750,
+                    `GSCFG0 ${hex(cfg)}: ${mhz} MHz, and 750 timer ticks in 20 ms all the same`, `${c.cpu.tStates} T, ${c._ticks}`);
+            }
+            assert(card().clock === 10000000, 'reset: 10 MHz');
+            // IM 1, EI, HALT loop; the handler counts in B
+            const counter = [0xED, 0x56, 0x31, 0xF0, 0x7F, 0xFB, 0x76, 0x18, 0xFD];
+            for (const [rate, want] of [[0, 750], [1, 375], [4, 46], [5, 11]]) {
+                const c = card(2048, counter);
+                c.rom.set([0x04, 0x20, 0x01, 0x0C, 0xFB, 0xC9], 0x38);  // inc b / jr nz,+1 / inc c / ei / ret
+                c._out(0x0F, 0x00);
+                c._out(0x0E, rate);
+                c.syncTo(70000);
+                const n = c.cpu.c * 256 + c.cpu.b;
+                assert(Math.abs(n - want) <= 1, `timer rate ${rate}: ${want} interrupts in 20 ms`, n);
+            }
+            g = card();
+            g._out(0x0C, 0x87); g._out(0x0D, 0x87);
+            const vec = [g._acknowledge(), g._acknowledge(), g._acknowledge()];
+            assert(vec.join() === '255,247,239' && g.intReq === 0, 'vectors $FF, $F7, $EF, the timer first; each clears its request', vec.map(hex).join());
+            g._out(0x0C, 0x02);
+            assert(g.intEna === 5, 'INTENA bit 7 = 0 clears the bits given');
+            g = card(2048, [0xED, 0x46, 0x31, 0xF0, 0x7F, 0xFB, 0x18, 0xFE]);
+            g.rom.set([0x18, 0xFE], 0x30);
+            g._out(0x0C, 0x01); g._out(0x0C, 0x82); g._out(0x0D, 0x82);
+            g.syncTo(100);
+            assert(g.cpu.pc === 0x30, 'IM 0: the vector is an RST', hex(g.cpu.pc));
+
+            section('mailbox and $33');
+            g = card();
+            g.portOut(0xBB, 0x23);
+            assert((g.status & 1) && g._in(1) === 0x23 && (g._in(5), !(g.status & 1)), 'command: bit 0 until port 5');
+            g.portOut(0xB3, 0x5A);
+            assert((g.status & 0x80) && g._in(2) === 0x5A && !(g.status & 0x80), 'data in: bit 7 until port 2 is read');
+            g._out(3, 0xA5);
+            assert((g.portIn(0xBB) & 0x80) && g.portIn(0xB3) === 0xA5 && !(g.status & 0x80), 'data out: bit 7 until the Spectrum reads it');
+            g._out(9, 0x20); g._out(6, 0); g._in(0x0B);
+            assert(g.status & 1, 'port $0B: the command bit from volume 4, not volume 1 as on a GS');
+            g.vol[2] = 9; g.dmaRegs[1] = 7; g._out(0x0F, 0x23); g.portOut(0xB3, 0x11); g.cpu.pc = 0x1234;
+            g.control(0xC0);
+            assert(g.cpu.pc === 0x1234, '$33 = $C0 does nothing');
+            g.control(0x80);
+            assert(g.cpu.pc === 0 && g.cfg === 0x30 && g.dataIn === 0x11 && g.vol[2] === 9 && g.dmaRegs[1] === 7,
+                '$33 = $80: a reset; mailbox, volumes and DMA addresses stay');
+
+            section('sound');
+            const out = (cfg, chans, vols) => {
+                const c = card(); c.cfg = cfg; c.ch.set(chans); c.vol.set(vols); c._tick();
+                return c.level.map(v => Math.round(v * 100) / 100).join();
+            };
+            const X = 0xFF, O = 0x80, full = Array(8).fill(63);
+            assert(out(0, [X, X, O, O, X, X, X, X], full) === '0.99,0', '4 channels: 1+2 left, the upper four silent', out(0, [X, X, O, O, X, X, X, X], full));
+            assert(out(4, [O, O, X, O, X, X, O, O], full) === '0.5,0.25', '8 channels: 1, 2, 5, 6 left and 3, 4, 7, 8 right', out(4, [O, O, X, O, X, X, O, O], full));
+            assert(out(0x40, [X, O, O, X, O, O, O, O], [63, 0, 0, 0, 0, 0, 0, 63]) === '0.25,0.25', 'PAN4CH: a volume for each side of a channel');
+            assert(out(0x80, [0x7F, 0, 0, 0, 0, 0, 0, 0], full) === '0.5,0', 'INV7B: signed samples');
+            g = card(); g._out(0x0F, 0x05); g._out(0x21, 9); g.ram[9 * 16384 + 0x2500] = 0x42; g._read(0x6500);
+            assert(g.ch[5] === 0x42, '8 channels: A10-A8 pick the channel');
+            g = card(); g.ch[0] = 0xFF; g.vol[0] = 63; g._tick();
+            const first = g.level[0]; g.syncTo(3500000);
+            assert(first > 0.4 && Math.abs(g.level[0]) < 0.01, 'a channel left at a level fades (AC-coupled)', `${first} -> ${g.level[0]}`);
+
+            section('ZX DMA');
+            // A Spectrum far slower than the card: each access an instruction of its own
+            const zx = () => ({ tStates: 100, _instrByteCount: 1, isFetching: false });
+            const dma = (addr, ramKB = 2048) => {
+                const c = card(ramKB);
+                c._out(0x0F, 0x00);
+                for (let i = 0; i < 64; i++) c.ram[(addr + i) & (c.ram.length - 1)] = i + 1;
+                c._out(0x1B, 1); c._out(0x1C, addr >> 16); c._out(0x1D, addr >> 8 & 255); c._out(0x1E, addr & 255);
+                return c;
+            };
+            const rd = (c, cpu, rom = true) => { cpu.tStates += 10; return c.hostRead(cpu, rom); };
+            let c = dma(0x12FFFE), z = zx();
+            assert(rd(c, z) === -1 && c.dmaAddress === 0x12FFFE, 'not started: an ordinary read');
+            c._out(0x1F, 0x80);
+            rd(c, z);
+            const got = [rd(c, z), rd(c, z), rd(c, z)];
+            assert(got.join() === '1,2,3', 'a read returns the byte the read before it fetched', got.join());
+            assert(c._in(0x1C) === 0x13 && c._in(0x1D) === 0 && c._in(0x1E) === 2, 'the address registers move, through a 64KB edge', hex(c.dmaAddress));
+            assert(rd(c, z, false) === -1 && c.dmaAddress === 0x130002, 'RAM paged at $0000: reads are not DMA');
+            z.tStates += 10; c.hostWrite(z, 0xEE);
+            assert(c.ram[0x130002] === 0xEE && c.dmaAddress === 0x130003, 'a write stores a byte and moves on');
+            c._out(0x1B, 2);
+            assert(c._in(0x1E) === 0 && c.dmaRunning, 'DMA_MOD only picks the registers seen: the ZX module runs on');
+            c._out(0x1B, 1); c._out(0x1F, 0);
+            assert(rd(c, z) === -1 && !c.dmaRunning, 'bit 7 of $1F cleared: off');
+            c = dma(0x200000, 4096); c.ram[0] = 0x55; c._out(0x1F, 0x80); z = zx();
+            rd(c, z);
+            assert(rd(c, z) === 0x55 && c._in(0x1C) === 0x20, '4MB: the DMA reaches the lower 2MB only, though bit 21 is kept');
+            // /WAIT: the card at 10 MHz, two reads 3 T apart (a POP), at 3.5 and at 14 MHz
+            const pop = (mul) => {
+                const k = dma(0x1000); k._out(0x0F, 0x30); k._out(0x1F, 0x80); k.hostMul = mul;
+                const p = zx(); const t = p.tStates;
+                for (let i = 0; i < 4; i++) k.hostRead(p, true);
+                return { wait: p.tStates - t, addr: k.dmaAddress, last: k.dmaLatch };
+            };
+            const slow = pop(1), fast = pop(4);
+            assert(slow.wait > 0 && slow.wait <= 6 && fast.wait > slow.wait, '/WAIT holds the Spectrum when the byte is not there yet, longer in turbo', JSON.stringify([slow, fast]));
+            assert(slow.addr === 0x1004 && fast.addr === 0x1004 && fast.last === 4, 'and no byte is lost to it');
+            // Code in the window, LD L,n over and over: the opcode 3 T behind the operand
+            const run = (clock) => {
+                const k = dma(0x1000); k._out(0x0F, clock); k._out(0x1F, 0x80);
+                const p = { tStates: 100, _instrByteCount: 0, isFetching: true };
+                for (let i = 0; i < 8; i++) { p._instrByteCount = 0; k.hostRead(p, true); p._instrByteCount = 1; k.hostRead(p, true); p.tStates += 7; }
+                return p.tStates - 156;
+            };
+            const at24 = run(0x00), at10 = run(0x30);
+            assert(at24 === 0 && at10 > 0 && at10 <= 8, 'code run from the card at 3.5 MHz waits for a 10 MHz card, not for a 24 MHz one', `${at24} ${at10}`);
+
+            // The other way round it does not wait: the byte before is given up
+            c = dma(0x2000); c._out(0x0F, 0x30); c._out(0x1F, 0x80); c.hostMul = 4; z = zx();
+            c.hostRead(z, true); c.hostWrite(z, 0x99);
+            assert(c.ram[0x2000] === 0x99 && c.dmaAddress === 0x2001, 'a write right behind a read takes its place', hex(c.dmaAddress));
+
+            section('state');
+            c = dma(0x54321, 4096); c._out(0x1F, 0x80); c.vol[5] = 33; c.cpu.hl = 0xBEEF; c.portOut(0xBB, 0x77);
+            const s = c.getState(), n = card(2048);
+            assert(n.setState(s) && n.ramKB === 4096 && n.dmaRunning && n.dmaAddress === 0x54321 && n.vol[5] === 33 &&
+                n.cpu.hl === 0xBEEF && n.cmd === 0x77 && n.cfg === 0 && n.ram[0x54322] === 2, 'getState / setState, the RAM size too');
+            assert(s.length < 60000, 'empty RAM pages are left out', s.length);
+            assert(!n.setState(s.subarray(0, 900)) && !n.setState(new Uint8Array(9)) && n.dmaAddress === 0x54321, 'a damaged one is refused and changes nothing');
+        }
+
+        async function runTests() {
+            units();
+            section('in the machine');
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            await zx.ready({ machine: 'pentagon' });
+            const sp = frame.contentWindow.spectrum;
+            zx.pause();
+            const was = { model: sp.gsModel, on: sp.gsOn, file: sp.gsRomFile };
+            const plain = sp.gs;
+
+            // The card waits for a command, starts the DMA at $10000, answers by
+            // clearing the bit, waits for another and stops
+            const program = [
+                0x3E, 0x20, 0xD3, 0x0F,             // ld a,$20 : out ($0F),a     20 MHz
+                0xDB, 0x04, 0x0F, 0x30, 0xFB,       // in a,($04) : rrca : jr nc,$-3
+                0x3E, 0x01, 0xD3, 0x1B, 0xD3, 0x1C, // DMA_MOD = 1, HAD = 1
+                0xAF, 0xD3, 0x1D, 0xD3, 0x1E,       // MAD = LAD = 0
+                0x3E, 0x80, 0xD3, 0x1F,             // start
+                0xD3, 0x05,                         // command taken
+                0xDB, 0x04, 0x0F, 0x30, 0xFB,       // the next command
+                0xAF, 0xD3, 0x1F, 0xD3, 0x05,       // stop
+                0x18, 0xFE];
+            const rom = new Uint8Array(524288);
+            rom.set(program);
+            sp.setGs(true, 2048, rom, 'neogs');
+            assert(sp.gs !== plain && sp.gs.isNeo && sp.gsModel === 'neogs', 'setGs(..., "neogs") swaps the card');
+            for (let i = 0; i < 0x2000; i++) sp.gs.ram[0x10000 + i] = (i * 7 + (i >> 8)) & 0xFF;
+            // DI; command; wait; LDIR 4097 bytes from $0000 to $8FFF; LDIR 256 to $0000; command; wait; LD A,(0); HALT
+            const code = [
+                0xF3, 0x3E, 0x01, 0xD3, 0xBB, 0xDB, 0xBB, 0x0F, 0x38, 0xFB,
+                0x21, 0x00, 0x00, 0x11, 0xFF, 0x8F, 0x01, 0x01, 0x10, 0xED, 0xB0,
+                0x21, 0x00, 0x60, 0x11, 0x00, 0x00, 0x01, 0x00, 0x01, 0xED, 0xB0,
+                0x3E, 0x02, 0xD3, 0xBB, 0xDB, 0xBB, 0x0F, 0x38, 0xFB,
+                0x3A, 0x00, 0x00, 0x32, 0x00, 0x5F, 0x18, 0xFE];
+            code.forEach((b, i) => sp.memory.write(0x6000 + i, b));
+            sp.cpu.pc = 0x6000; sp.cpu.sp = 0x5F80; sp.cpu.iff1 = sp.cpu.iff2 = false; sp.cpu.halted = false;
+            await zx.runFrames(6);
+            let bad = 0;
+            for (let i = 0; i < 4096; i++) if (sp.memory.peek(0x9000 + i) !== ((i * 7 + (i >> 8)) & 0xFF)) bad++;
+            assert(bad === 0, 'LDIR from $0000: 4096 bytes of the card, one behind', `${bad} wrong`);
+            bad = 0;
+            // 4097 reads have moved the address to $11001
+            for (let i = 0; i < 256; i++) if (sp.gs.ram[0x11001 + i] !== sp.memory.peek(0x6000 + i)) bad++;
+            assert(bad === 0 && sp.gs.dmaAddress === 0x11101, 'LDIR to $0000: 256 bytes into the card', `${bad} wrong, ${hex(sp.gs.dmaAddress)}`);
+            assert(!sp.gs.dmaRunning && sp.memory.peek(0x5F00) === sp.memory.rom[sp.memory.currentRomBank][0], 'the card stops it: the ROM is back');
+
+            sp.gs._out(0x1F, 0x80); sp._neoWindow();
+            const at = sp.gs.dmaAddress;
+            for (let i = 0; i < 64; i++) { sp.memory.read(i); sp.memory.peek(i); }
+            assert(sp.gs.dmaAddress === at, 'the debugger reading $0000 moves no DMA address');
+            const snap = sp.saveSnapshot('szx');
+            sp.gs.ram[0x10005] ^= 0xFF; sp.gs.dmaAddress = 0; const keep = sp.gs.ram[0x10005] ^ 0xFF;
+            sp.loadSZXSnapshot(snap);
+            assert(sp.gs.ram[0x10005] === keep && sp.gs.dmaAddress === at && sp.gs.dmaRunning, 'an SZX keeps the card, its RAM and the DMA under way', hex(sp.gs.dmaAddress));
+            sp.gs._out(0x1F, 0); sp.gs._out(0x1B, 0);
+            await zx.runFrames(5);
+            assert(sp.cpu.memory === sp.memory, 'with the DMA away the CPU reads its memory directly again');
+
+            // The card's code run at $0000 passes SA-BYTES and LD-BYTES: 1536 NOPs, LD A,$5A, RET.
+            // DI; LD A,($0000), the junk read; CALL $0000; LD ($5F00),A; JR $
+            const across = async () => {
+                sp.gs.ram.fill(0, 0x10000, 0x10600);
+                sp.gs.ram.set([0x3E, 0x5A, 0xC9], 0x10600);
+                [0xF3, 0x3A, 0, 0, 0xCD, 0, 0, 0x32, 0, 0x5F, 0x18, 0xFE].forEach((b, i) => sp.memory.write(0x6000 + i, b));
+                sp.memory.write(0x5F00, 0);
+                sp.portWrite(0x7FFD, 0x10);     // 48K BASIC, whose addresses the traps know
+                sp.cpu.pc = 0x6000; sp.cpu.sp = 0x5F80; sp.cpu.iff1 = sp.cpu.iff2 = false; sp.cpu.halted = false;
+                sp.gs._out(0x1B, 1); sp.gs.dmaAddress = 0x10000; sp.gs._out(0x1F, 0x80); sp._neoWindow();
+                await zx.runFrames(2);
+                const got = [sp.memory.peek(0x5F00), sp.gs.dmaAddress];
+                sp.gs._out(0x1F, 0); sp.gs._out(0x1B, 0);
+                return got;
+            };
+            const ran = await across();
+            assert(ran[0] === 0x5A && ran[1] === 0x10604, "the card's code runs through the ROM's tape addresses, no trap", ran.map(hex).join(' '));
+            sp._neoCode = () => false;
+            const trapped = await across();
+            delete sp._neoCode;
+            assert(trapped[0] !== 0x5A, '... which the save trap cuts short when it is let in', trapped.map(hex).join(' '));
+
+            // OUT ($B3),A puts A on A15-A8, and the Gluk clock decodes little else
+            const rtc = sp.rtcEnabled;
+            sp.setRtc(true);
+            sp.portWrite(0xEFF7, 0x80);
+            let missed = 0;
+            for (let v = 0; v < 256; v++) { sp.gs.dataIn = v ^ 0xFF; sp.portWrite((v << 8) | 0xB3, v); if (sp.gs.dataIn !== v) missed++; }
+            assert(missed === 0, 'every value of OUT ($B3),A arrives, with the Gluk clock on', `${missed} missed`);
+            sp.portWrite(0xEFF7, 0);
+            sp.setRtc(rtc);
+
+            sp.gs._out(0x0F, 0x20); sp.gs._out(0x1B, 1); sp.gs._out(0x1F, 0x80); sp._neoWindow();
+            const hidden = sp.cpu.memory !== sp.memory;
+            sp.reset();
+            assert(hidden && !sp.gs.dmaRunning && sp.cpu.memory === sp.memory && sp.gs.clock === 10000000,
+                "the Spectrum's reset takes the card with it, so a DMA under way gives the ROM back");
+
+            section('the real firmware');
+            for (const [file, kb, want] of [['neogs111.rom', 2048, 0x3E], ['neogs111.rom', 4096, 0x7E], ['neogs208.rom', 2048, 0x3E]]) {
+                const r = await fetch('../roms/' + file).catch(() => null);
+                if (!r || !r.ok) { skip(`roms/${file} not present`); continue; }
+                sp.setGs(true, kb, new Uint8Array(await r.arrayBuffer()), 'neogs');
+                await zx.runFrames(25);
+                sp.portWrite(0x00BB, 0x23);
+                await zx.runFrames(1);
+                const taken = !(sp.portRead(0x00BB) & 1), pages = sp.portRead(0x00B3);
+                assert(taken && pages === want && sp.gs.clock === 20000000, `${file}, ${kb / 1024}MB: boots to 20 MHz, $23 = ${hex(want)}`, `${taken} ${hex(pages)} ${sp.gs.clock}`);
+            }
+
+            sp.setGs(true, null, null, 'gs');
+            assert(sp.gs === plain && sp.cpu.memory === sp.memory, 'back to the General Sound, the same card as before');
+            sp.setGs(was.on, null, null, was.model);
+            sp.gsRomFile = was.file;
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>
