@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Larken NMI Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>Larken NMI Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // The NMI button with LKDOS L3 on Larken's own board and O3 on John Oliger's.
+        import { LarkenLoader } from '../core/loaders/disk-larken.js';
+        import { lkdosKeys, screenText } from './larken-util.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+        async function runTests() {
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            const win = frame.contentWindow, doc = frame.contentDocument, $ = (id) => doc.getElementById(id);
+            const sp = win.spectrum;
+            const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled', 'aercoEnabled'];
+            const stored = localStorage.getItem('zxm8_larken');
+            const was = FLAGS.map(f => sp[f]);
+            const only = (...on) => { for (const f of FLAGS) sp[f] = on.includes(f); sp.updateBetaDiskPagingFlag(); };
+            const insert = async (bytes, name, drive = 0) => { await sp.loadFile(new File([bytes], name), drive); zx.pause(); };
+            const get = async (path) => { const r = await fetch('../' + path); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; };
+            const { type, press, extended, enter, boot, dos, cat, load, shown } = lkdosKeys(zx, sp);
+            const disk = () => sp.larken.fdc.drives[0].disk.data;
+            try {
+                section('the button');
+                await zx.ready({ machine: '48k' });
+                zx.pause();
+                only();
+                assert(sp.triggerTsDiskNmi() === false, 'no interface, no button');
+                let up = true;
+                try { await zx.ready({ machine: 'tc2068' }); } catch (e) { up = false; }
+                const l3 = await get('roms/larken-l3.rom'), o3 = await get('headless/larken/lkdos-o3.rom');
+                if (!up || sp.machineType !== 'tc2068' || !l3) { skip('the TC2068 ROM or roms/larken-l3.rom is not present'); return; }
+                zx.pause();
+                sp.larken.loadRom(l3);
+                $('chkLarken').checked = false;
+                $('chkLarken').click();
+                await until(() => sp._larkenOn, 100, 50);
+                zx.pause();
+                assert(sp._larkenOn && !$('btnNmiLarken').disabled && $('btnNmiOliger').disabled, 'on with the interface, and only its own');
+                sp.reset();
+                $('btnNmiLarken').click();
+                await zx.runFrames(2);
+                assert(sp.larken.active && sp.larken.nmiPending, 'pressed while LKDOS is in, it waits');
+                sp.reset();
+                assert(!sp.larken.nmiPending, 'and a reset forgets it');
+
+                for (const [which, rom] of [['L3', l3], ['O3', o3]]) {
+                    section(`NMI under LKDOS ${which}`);
+                    if (!rom) { skip('headless/larken/lkdos-o3.rom not present'); continue; }
+                    sp.larken.loadRom(rom);
+                    only('larkenEnabled');
+                    const list = () => LarkenLoader.explorerFiles(disk()).map(f => `${f.name} ${f.length} ${f.startAddr}`).join('; ');
+                    const nmi = async () => { sp.triggerTsDiskNmi(); await zx.runFrames(120); };
+                    const hold = async (keys, frames) => { for (const k of keys) sp.ula.keyDown(k); await zx.runFrames(10); for (const k of keys) sp.ula.keyUp(k); await zx.runFrames(frames); };
+                    // a routine that counts in BC, in the border and at $C100, with every register in use; IM 2 or DI
+                    const COUNT = 0xC100;
+                    const run = (im2) => {
+                        const code = [0xC5, 0x01, 0, 0, 0x2A, 0x00, 0xC1, 0x23, 0x22, 0x00, 0xC1, 0xC1, 0x03, 0x18, 0xF1];
+                        for (let i = 0; i < 0x102; i++) sp.memory.write(0xBE00 + i, 0xBD);
+                        [0xFB, 0xC9].forEach((b, i) => sp.memory.write(0xBDBD + i, b));
+                        code.forEach((b, i) => sp.memory.write(0xC000 + i, b));
+                        sp.memory.write(COUNT, 0); sp.memory.write(COUNT + 1, 0);
+                        const c = sp.cpu;
+                        c.pc = 0xC000; c.sp = 0xBD00; c.i = im2 ? 0xBE : 0x3F; c.im = im2 ? 2 : 1; c.iff1 = c.iff2 = im2;
+                        c.ix = 0x1234; c.iy = 0x5678; c.de = 0x9ABC; c.d_ = 0x43; c.e_ = 0x21;
+                    };
+                    const count = () => sp.memory.peek(COUNT) | sp.memory.peek(COUNT + 1) << 8;
+                    const alive = async () => { const a = count(), c = sp.cpu; await zx.runFrames(2); const r = [c.ix, c.iy, c.de, c.d_ << 8 | c.e_]; return count() !== a && c.pc >= 0xBDBD && c.pc < 0xC010 && r.join() === [0x1234, 0x5678, 0x9ABC, 0x4321].join(); };
+                    const fresh = async () => { await insert(LarkenLoader.createBlank('NMI', { tracks: 80 }), 'nmi.img'); await boot(); };
+
+                    for (const im2 of [true, false]) {
+                        await fresh(); run(im2);
+                        await zx.runFrames(5);
+                        await nmi();
+                        const held = sp.larken.active, a = count();
+                        await zx.runFrames(10);
+                        const still = count() === a;
+                        await hold(['Enter'], 100);
+                        assert(held && still && await alive() && !sp.larken.active && sp.cpu.im === (im2 ? 2 : 1) && sp.cpu.iff1 === im2, `${im2 ? 'IM 2' : 'DI'}: LKDOS waits for a key; Enter, and the program goes on, its registers as they were`,
+                            [held, still, sp.cpu.pc.toString(16), sp.cpu.im, sp.cpu.iff1].join());
+                    }
+                    await nmi(); await hold(['CAPS', '2'], 900);
+                    assert(list() === `NMI-S2.CM 43046 ${0x57DA}` && await alive(), 'Caps Shift and 2: NMI-S2.CM without the screen, and it goes on', list());
+                    await nmi(); await hold(['s'], 500);
+                    assert(/SCREEN.CM 6912 16384/.test(list()) && await alive(), 'S: the screen', list());
+                    await nmi(); await hold(['1'], 900);
+                    assert(/NMI-S1.CM 49153 16384/.test(list()) && await alive(), '1: NMI-S1.CM, the whole memory', list());
+                    const d = disk(), shot = LarkenLoader.readFile(d, 'NMI-S1.CM');
+                    assert(shot[0xC000 - 0x4000] === 0xC5 && shot[0xBDBD - 0x4000] === 0xFB, 'the Explorer reads the program in it');
+                    const at = count();
+                    await insert(d.slice(), 'again.img');
+                    await boot();
+                    await load('NMI-S1.CM', true, 900);
+                    assert(await alive() && count() !== at, 'LOAD "NMI-S1.CM"CODE after a reset: the program runs on', sp.cpu.pc.toString(16) + ' ' + shown());
+                    await fresh();                      // a BASIC program: the way out needs BASIC's own IY
+                    await type('10g10'); await enter(40);
+                    await type('r'); await enter(60);
+                    const looping = !/OK/.test(screenText(sp));
+                    await nmi(); await hold(['a'], 200);
+                    await type('p"STOPPED"'); await enter(40);
+                    assert(looping && /STOPPED/.test(screenText(sp)), 'A: a program in a loop stops into BASIC', `${looping} ${shown()}`);
+
+                    await fresh();
+                    await type('10p"STILLHERE"'); await enter(40);
+                    await nmi(); await hold(['d'], 900);
+                    const auto = list();
+                    sp.reset();
+                    sp.ula.keyDown('Enter'); await zx.runFrames(60); sp.ula.keyUp('Enter'); await zx.runFrames(900);
+                    await type('r'); await enter(60);
+                    assert(/^AUTOSTART \d+ 22490$/.test(auto) && /STILLHERE/.test(screenText(sp)), 'D: the memory as AUTOSTART, which a reset with Enter held brings back', auto + ' ' + shown());
+                }
+                await zx.ready({ machine: '48k' });
+                zx.pause();
+                assert($('btnNmiLarken').disabled, 'on a 48K it is off');
+            } finally {
+                if (stored === null) localStorage.removeItem('zxm8_larken'); else localStorage.setItem('zxm8_larken', stored);
+                FLAGS.forEach((f, i) => { sp[f] = was[i]; });
+                sp.updateBetaDiskPagingFlag();
+            }
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>

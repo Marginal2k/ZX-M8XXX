@@ -34,9 +34,14 @@ export function detectRaw512(data) {
     return null;
 }
 
-/** An .img the Explorer opens as a disk: a +D's by its size, a JLO SAFE one or an Aerco (DOS, RP/M). Not LKDOS yet */
-export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || (detectRaw512(data) || {}).id === 'oliger' ||
-    AercoLoader.isExplorerDisk(data);
+/**
+ * The loader whose disk the Explorer shows and edits as it does an MDOS one
+ * (explorerInfo, explorerFiles, addFile...; see disk-didaktik.js), or undefined
+ */
+export const explorerLoader = (data) => [AercoLoader, LarkenLoader].find(l => l.isExplorerDisk(data));
+
+/** An .img the Explorer opens as a disk: a +D's by its size, or one of the systems here by its catalogue */
+export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || !!OligerLoader.geometry(data) || !!explorerLoader(data);
 
 /**
  * Tracks and sides from the size alone, for a disk with no catalogue to ask:

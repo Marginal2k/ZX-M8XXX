@@ -5896,8 +5896,8 @@ import { Nvram24c16 } from './nvram.js';
         // Works on Pentagon (always) and 48K/128K (when Beta Disk enabled in settings)
         updateBetaDiskPaging() {
             if (this._tsDisk) {
-                if (this.oliger.nmiPending && this._oligerOn && !this.oliger.active) {
-                    this.oliger.nmiPending = false;
+                if (this._tsDisk.nmiPending && !this._tsDisk.active) {
+                    this._tsDisk.nmiPending = false;
                     this._addCpuT(this.cpu.nmi());
                 }
                 this._tsDisk.beforeFetch(this.cpu.pc);
@@ -7996,12 +7996,14 @@ import { Nvram24c16 } from './nvram.js';
         }
 
         /**
-         * The Oliger's NMI SAVE button. SAFE's manual forbids it while board B
-         * is in (its handler would save itself), so the press waits.
+         * The NMI button of the Oliger or the Larken, whichever is on. The press
+         * waits while the board's own ROM is in: SAFE's manual forbids it there
+         * (its handler would save itself), and LKDOS returns with its cartridge
+         * out, into the middle of nowhere.
          */
-        triggerOligerNmi() {
-            if (!this._oligerOn) return false;
-            this.oliger.nmiPending = true;
+        triggerTsDiskNmi() {
+            if (!this._tsDisk) return false;
+            this._tsDisk.nmiPending = true;
             return true;
         }
 

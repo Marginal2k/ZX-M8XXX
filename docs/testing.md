@@ -486,11 +486,19 @@ With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`,
 
 ## `tests/larken-ramdisk-test.html`
 
-**Larken's RAM disk and the blank LKDOS disk.** The board alone: eight chips, protection, the text it is kept as. Under LKDOS: `FORMAT "8",`, `CAT`, `SAVE`, `VERIFY` (LKDOS keeps a sum of every block), loading after a reset, J at reset, and that a DCK cartridge goes first. It uses the RAM disk of the browser it runs in and puts back what was kept there.
+**Larken's RAM disk and the blank LKDOS disk.** The board alone: eight chips, protection, the text it is kept as. Under LKDOS O3 (when present) and L3: `FORMAT "8",`, `CAT`, `SAVE`, `VERIFY` (LKDOS keeps a sum of every block), loading after a reset, J at reset, and that a DCK cartridge goes first. It uses the RAM disk of the browser it runs in and puts back what was kept there.
 
 ## `tests/larken-format-test.html`
 
-**Larken's own FORMAT program**, typed at like a user would, on 40 x 2 and 40 x 1. What it leaves is compared with `LarkenLoader.createBlank` byte for byte. Needs `headless/larken/disk/Empty.img`, else skipped. On its own because it is slow. The three share `tests/larken-util.js`.
+**Larken's own FORMAT program**, typed at like a user would, on 40 x 2 and 40 x 1. What it leaves is compared with `LarkenLoader.createBlank` byte for byte. Needs `headless/larken/disk/Empty.img`, else skipped. On its own because it is slow. The five share `tests/larken-util.js`.
+
+## `tests/larken-explorer-test.html`
+
+**LKDOS disks in the Explorer.** Without files: adding, deleting, renaming, moving and relabelling on disks of one and two sides, through the calls the editor makes; names cut and numbered, a full disk, a dump that stops short. With `roms/larken-l3.rom` LKDOS lists, loads and runs what was written, its `SAVE` and `ERASE` are compared with the Explorer's add and delete, and it saves on into the place that was freed. Then the Explorer itself: an `.img` opened, saved back unchanged, a new disk. Files of the disks in `headless/larken/disk/` are copied to a new disk and compared; skipped when absent.
+
+## `tests/larken-nmi-test.html`
+
+**The Larken's NMI button**, on L3 and, with `headless/larken/lkdos-o3.rom`, on O3. A counting routine runs with IM 2 or with interrupts off and marked registers; it has to go on after Enter and after each of `1` (with Caps Shift, `2`) and `S`. The files are checked, and `NMI-S1.CM` loaded after a reset has to run on. `D` is tried with a BASIC program and a reset with Enter held. A press while LKDOS is in waits.
 
 ## `tests/aerco-test.html`
 
