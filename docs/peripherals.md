@@ -615,7 +615,9 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **Writing:** `SAVE /`, `ERASE /`, `MOVE /` and `FORMAT /` go through Write Sector and Write Track into the image in memory; **Save → Media** gives the `.img` back and marks a disk that was written to. SAFE matches a file by name and type: `ERASE /"x" CODE`. `Wd1770` knows nothing of SAFE here: it hands the disk a sector's bytes, or the sectors found in a track's stream (`parseTrackStream`), and `RawDisk` keeps what a 10 x 512 dump can hold; the rest reads as not there. A format may add tracks (up to 84) or the second side. SAFE's one-sided `FORMAT` of a two-sided disk is saved as that one side.
 - **Blank SAFE disk** (Disk tab) is byte for byte what `FORMAT /"BLANK"` makes: 40 x 2.
 - **A dump shorter than its header** (83 tracks said, 80 there) has no sectors past its end: SAFE reports an error if a file would go there.
-- **Not done:** the NMI button, SAFE disks in the Explorer, its disks in a saved project, save states with the interface's RAM. `tests/oliger-test.html`.
+- **NMI button:** the machine's own ROM takes the NMI at `$0066`, and the fetch from `$0068` pages SAFE in, so nothing is forced. A press while SAFE is in waits until it is out (its manual forbids it there). SAFE rings seven bells, then takes a key: `1`-`0` save the machine (a 49664-byte STATE file, `LOAD /"1" ABS`), `Q`-`T` the screen as `A`-`E`, `C` stops into BASIC, Enter goes on; `N` held while pressing resets.
+- **Explorer:** an `.img` with a SAFE catalogue opens in the MDOS editor, as K-DOS disks do (`DidaktikLoader` hands it to `OligerLoader`). SAFE counts on files lying one after another in catalogue order, so every add, delete and reorder lays them down anew (`OligerLoader._edit`), as its own `ERASE` does.
+- **Not done:** its disks in a saved project, save states with the interface's RAM. `tests/oliger-test.html`.
 
 ## Larken disk system (LKDOS)
 

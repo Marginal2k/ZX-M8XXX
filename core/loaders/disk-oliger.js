@@ -17,9 +17,14 @@
 
 const HEADER = 0x600, NAME = 0x610, ENTRIES = 0x620, ENTRY = 20, CYLINDER = 5120;
 
+/** What SAFE writes for a program with no autostart line */
+export const OLIGER_NO_LINE = 0x4000;
+
 export const OLIGER_TYPE_NAMES = ['BASIC', 'NumArr', 'ChrArr', 'CODE', 'STATE'];
 
 const word = (d, at) => d[at] | (d[at + 1] << 8);
+const bytes2 = (n) => [n & 0xFF, (n >> 8) & 0xFF];
+const putName = (d, at, name, n) => { for (let i = 0; i < n; i++) d[at + i] = i < name.length ? name.charCodeAt(i) : 0x20; };
 const text = (d, at, n) => String.fromCharCode(...d.subarray(at, at + n)).trimEnd();
 
 export class OligerLoader {
@@ -62,7 +67,7 @@ export class OligerLoader {
         const total = tracks * sides - 1, entries = 0x2000 + ENTRIES;
         data.set([tracks, sides, total & 0xFF, total >> 8, total & 0xFF, total >> 8,
             sides === 1 ? 1 : 0, sides === 1 ? 0 : 1, entries & 0xFF, entries >> 8], HEADER);
-        data.set([...name.padEnd(16).slice(0, 16)].map(c => c.charCodeAt(0)), NAME);
+        putName(data, NAME, name, 16);
         data[ENTRIES] = 0x80;
         return data;
     }
@@ -74,17 +79,116 @@ export class OligerLoader {
     static listFiles(data) { return OligerLoader.geometry(data) ? OligerLoader._entries(data) : []; }
 
     static _entries(data) {
-        const files = [];
+        const files = [], seen = {};
         for (let at = ENTRIES; at + ENTRY <= CYLINDER && data[at] !== 0x80; at += ENTRY) {
+            // what stays the file's own while others come, go and move
+            const id = String.fromCharCode(...data.subarray(at, at + 11));
+            seen[id] = (seen[id] || 0) + 1;
             const type = data[at + 10], start = word(data, at + 13);
             files.push({
-                name: text(data, at, 10), type, typeName: OLIGER_TYPE_NAMES[type] || '?',
+                key: id + seen[id], name: text(data, at, 10), type, typeName: OLIGER_TYPE_NAMES[type] || '?',
                 length: word(data, at + 11), start, startAddr: type === 3 ? start : 0,
-                autostart: type === 0 && start < 0x4000 ? start : null,
+                autostart: type === 0 && start < OLIGER_NO_LINE ? start : null,
                 param2: word(data, at + 15),
                 track: data[at + 17], side: data[at + 18] ? 1 : 0, cylinders: data[at + 19],
             });
         }
         return files;
+    }
+
+    // ---- reading and editing files (the Explorer) ----
+
+    /** A cylinder's 5K of the dump, by its number in SAFE's order; short past the end */
+    static _cylinder(data, geometry, n) {
+        const at = n * (geometry.step / geometry.sides) * CYLINDER;
+        return data.subarray(at, at + CYLINDER);
+    }
+
+    static _first(geometry, file) { return file.track * geometry.sides + file.side; }
+
+    /** A file's bytes; fewer when the dump stops before the file does */
+    static readFile(data, file) {
+        const g = OligerLoader.geometry(data), first = OligerLoader._first(g, file);
+        const out = new Uint8Array(file.length);
+        let n = 0;
+        for (let c = 0; n < file.length; c++) {
+            const part = OligerLoader._cylinder(data, g, first + c).subarray(0, file.length - n);
+            out.set(part, n);
+            n += part.length;
+            if (part.length < CYLINDER) break;
+        }
+        return out.subarray(0, n);
+    }
+
+    /**
+     * A copy of the disk with its list of files changed by `change(files)`.
+     * SAFE's ERASE closes the gap a file leaves, and counts on files lying one
+     * after another in catalogue order: so they are laid down that way anew.
+     */
+    static _edit(data, change) {
+        const g = OligerLoader.geometry(data);
+        const files = change(OligerLoader._entries(data).map(f => {
+            const body = new Uint8Array(f.cylinders * CYLINDER).fill(0xE5);
+            for (let c = 0; c < f.cylinders; c++) {
+                body.set(OligerLoader._cylinder(data, g, OligerLoader._first(g, f) + c), c * CYLINDER);
+            }
+            return { ...f, name: f.key.slice(0, 10), body };       // the name as it is, codes and all
+        }));
+        const total = word(data, HEADER + 2);
+        const used = files.reduce((n, f) => n + f.cylinders, 0);
+        if (used > total) throw new Error(`Disk full (${used * 5}K of files, room for ${total * 5}K)`);
+        if (ENTRIES + files.length * ENTRY >= CYLINDER) throw new Error('Catalogue full');
+        const size = ((used * g.step / g.sides) + 1) * CYLINDER;
+        const out = new Uint8Array(Math.max(data.length, size)).fill(0xE5);
+        out.set(data);
+        // side 1 is $FF, but 1 for the first cylinder of files, FORMAT's own
+        const place = (n) => g.sides === 2 ? [n >> 1, n === 1 ? 1 : n & 1 ? 0xFF : 0] : [n, 0];
+        let next = 1, at = ENTRIES;
+        for (const f of files) {
+            for (let c = 0; c < f.cylinders; c++) {
+                OligerLoader._cylinder(out, g, next + c).set(f.body.subarray(c * CYLINDER, (c + 1) * CYLINDER));
+            }
+            putName(out, at, f.name, 10);
+            out.set([f.type, ...bytes2(f.length), ...bytes2(f.start), ...bytes2(f.param2), ...place(next), f.cylinders], at + 10);
+            next += f.cylinders;
+            at += ENTRY;
+        }
+        out[at] = 0x80;
+        out.set([...bytes2(total - used), ...place(next), ...bytes2(0x2000 + at)], HEADER + 4);
+        return out;
+    }
+
+    /** { name, type 0-4, data, start, param2 }: after the last file, as SAVE does */
+    static addFile(data, { name, type, data: bytes, start, param2 }) {
+        const cylinders = Math.max(1, Math.ceil(bytes.length / CYLINDER));
+        const body = new Uint8Array(cylinders * CYLINDER);
+        body.set(bytes);
+        return OligerLoader._edit(data, files => [...files, { name, type, length: bytes.length, start, param2, cylinders, body }]);
+    }
+
+    static deleteFile(data, key) { return OligerLoader._edit(data, files => files.filter(f => f.key !== key)); }
+
+    static swapFiles(data, a, b) {
+        return OligerLoader._edit(data, files => {
+            const i = files.findIndex(f => f.key === a), j = files.findIndex(f => f.key === b);
+            if (i >= 0 && j >= 0) [files[i], files[j]] = [files[j], files[i]];
+            return files;
+        });
+    }
+
+    /** Changes to an entry only: { name } or { start } */
+    static changeFile(data, key, { name, start }) {
+        const out = new Uint8Array(data);
+        const i = OligerLoader._entries(out).findIndex(f => f.key === key);
+        if (i < 0) return out;
+        if (name !== undefined) putName(out, ENTRIES + i * ENTRY, name, 10);
+        if (start !== undefined) out.set(bytes2(start), ENTRIES + i * ENTRY + 13);
+        return out;
+    }
+
+    static setDiskName(data, name) {
+        const out = new Uint8Array(data);
+        putName(out, NAME, name, 16);
+        return out;
     }
 }

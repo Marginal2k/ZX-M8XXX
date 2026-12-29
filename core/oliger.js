@@ -35,6 +35,7 @@ export class Oliger {
         this.rom = null;
         this.ram = new Uint8Array(8192);
         this.active = false;
+        this.nmiPending = false;                // the button, until SAFE is out of the way
         this.fdc = new Wd1770({ drives: 4 });
         /** Is the CPU reading data now (not fetching, not a debugger looking)? */
         this.isDataRead = () => false;
@@ -52,6 +53,7 @@ export class Oliger {
     /** The RAM keeps its contents: SAFE clears it itself */
     reset(active = false) {
         this.active = active;
+        this.nmiPending = false;
         this.fdc.reset();
     }
 

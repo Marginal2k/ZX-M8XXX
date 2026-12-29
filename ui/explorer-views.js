@@ -22,6 +22,7 @@ import { BASIC_TOKENS, decodeBasicProgram } from '../core/basic-tokens.js';
 import { decodeSamBasicProgram, SAM_KEYWORDS } from '../core/sam/sam-basic.js';
 import { SLOT1_START, SCREEN_SIZE, SCREEN_BITMAP_SIZE, SCREEN_ATTR_SIZE } from '../core/constants.js';
 import { MGTLoader, MDRLoader, OPDLoader, DidaktikLoader } from '../core/loaders.js';
+import { isDiskImg } from '../core/loaders/disk-raw512.js';
 import { searchEncoded, searchNibblePacked, decodeAt } from '../core/encoded-search.js';
 
 // The parameter is `xp`, not `ctx`: the disk-map drawing code has its own
@@ -377,9 +378,12 @@ export function initExplorerViews(xp) {
         // MDOS layout: sector 0 = boot, sectors 1..(firstDir-1) = FAT, then the
         // directory sectors, then file data. The directory occupies sectors 6-13,
         // so sectors 1-5 hold the FAT.
-        const dirSectors = DidaktikLoader.DIR_SECTORS;
+        // JLO SAFE: 5K cylinders, the catalogue in the first, each file's in a row
+        const safe = !!(info && info.safe);
+        const stride = safe ? info.step : numSides;     // 5K pieces of the dump per track
+        const dirSectors = safe ? Array.from({ length: sectorsPerTrack }, (_, i) => i) : DidaktikLoader.DIR_SECTORS;
         const firstDir = Math.min.apply(null, dirSectors);
-        if (totalSectors > 0) sectorOwner[0] = -3; // boot
+        if (totalSectors > 0 && !safe) sectorOwner[0] = -3; // boot
         for (let s = 1; s < firstDir && s < totalSectors; s++) sectorOwner[s] = -3; // FAT
         for (const ds of dirSectors) { if (ds < totalSectors) sectorOwner[ds] = -2; } // directory
 
@@ -388,6 +392,14 @@ export function initExplorerViews(xp) {
             const f = files[i];
             fileNames.push(f.name);
             fileColors.push(diskMapFileColor(i));
+            if (safe) {
+                const from = (f.safe.track * numSides + f.safe.side) * sectorsPerTrack;
+                for (let b = 0; b < f.safe.cylinders * sectorsPerTrack && from + b < totalSectors; b++) {
+                    sectorFileIndex[from + b] = i;
+                    sectorBlock[from + b] = b;
+                }
+                continue;
+            }
             let sec = f.firstSec, guard = 0, block = 0;
             while (guard++ < maxG && sec >= 0 && sec < totalSectors) {
                 if (sectorFileIndex[sec] < 0) {
@@ -408,7 +420,7 @@ export function initExplorerViews(xp) {
                 for (let sec = 0; sec < sectorsPerTrack; sec++) {
                     const absIdx = (cyl * numSides + head) * sectorsPerTrack + sec;
                     if (absIdx >= totalSectors) break;
-                    const offset = absIdx * sectorSize;
+                    const offset = ((cyl * stride + head) * sectorsPerTrack + sec) * sectorSize;
 
                     let isEmpty = true;
                     if (offset + sectorSize <= bytes.length) {
@@ -932,7 +944,7 @@ export function initExplorerViews(xp) {
 
     function explorerRenderDiskMap() {
         if (!xp.explorerParsed || !DISKMAP_TYPES.includes(xp.explorerParsed.type)) {
-            xp.diskmapGridContainer.innerHTML = '<div class="explorer-empty">Load a disk image (DSK, TRD, MGT, MDR, OPD, D40/D80) to view disk map</div>';
+            xp.diskmapGridContainer.innerHTML = '<div class="explorer-empty">Load a disk image (DSK, TRD, MGT, MDR, OPD, D40/D80, SAFE) to view disk map</div>';
             xp.diskmapDiskContainer.style.display = 'none';
             xp.diskmapLegend.innerHTML = '';
             xp.diskmapInfo.textContent = '';
@@ -1328,7 +1340,7 @@ export function initExplorerViews(xp) {
             const file = xp.explorerParsed.files[i];
             const ext = file.name.split('.').pop().toLowerCase();
             if (!supportedZipExts.includes(ext)) continue;
-            if (ext === 'img' && file.size !== 819200 && file.size !== 409600 && file.size !== 204800) continue;
+            if (ext === 'img' && !isDiskImg(xp.explorerZipFiles[i].data)) continue;
 
             let extraInfo = '';
             if (ext === 'rzx' && file.data && file.data.length > 10) {

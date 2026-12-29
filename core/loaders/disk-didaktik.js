@@ -9,6 +9,7 @@ import { writeField } from './common.js';
 import { PlusDDisk } from './disk-mgt.js';
 import { DSKLoader } from '../fdc.js';
 import { KdosLoader, KDOS_SECTORS } from './disk-kdos.js';
+import { OligerLoader, OLIGER_NO_LINE } from './disk-oliger.js';
 import { AercoLoader } from './disk-aerco.js';
 
 // The Explorer edits K-DOS (Kempston Disc) disks with the MDOS editor: every
@@ -33,6 +34,20 @@ function kdosFiles(dsk) {
         attributes: 0, fullName: `${f.name}.${KDOS_TO_MDOS[f.type]}`, kdos: f
     }));
 }
+
+// The same for a JLO SAFE disk (Oliger 2068 interface). Its files move about, so
+// their firstSec is a name: OligerLoader's `key`.
+const SAFE_TO_MDOS = ['P', 'N', 'C', 'B', 'S'];
+const isSafe = (data) => !!OligerLoader.geometry(data instanceof Uint8Array ? data : new Uint8Array(data));
+const safeFiles = (data) => OligerLoader.listFiles(data).map(f => {
+    const type = SAFE_TO_MDOS[f.type] || '?';
+    return {
+        name: f.name, type, typeName: f.typeName, ext: type, length: f.length,
+        startAddr: f.type === 0 && f.autostart === null ? 0x8000 : f.type === 4 ? 0x3E00 : f.start,
+        basicLength: f.param2, firstSec: f.key, attributes: 0, fullName: `${f.name}.${type}`, safe: f
+    };
+});
+const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLIGER_NO_LINE : value;
 
     /**
      * Didaktik 40/80 MDOS disk loader (read-only).
@@ -107,6 +122,7 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(data)) return AercoLoader.explorerFiles(data);
             const k = kdosDisk(data);
             if (k) return kdosFiles(k);
+            if (isSafe(data)) return safeFiles(data);
             const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
             const files = [];
             for (const physSec of DidaktikLoader.DIR_SECTORS) {
@@ -154,6 +170,10 @@ function kdosFiles(dsk) {
             if (k) {
                 const f = KdosLoader.listFiles(k).find(x => x.firstBlock === fileInfo.firstSec);
                 return f ? KdosLoader.readFile(k, f) : null;
+            }
+            if (isSafe(data)) {
+                const f = safeFiles(data).find(x => x.firstSec === fileInfo.firstSec);
+                return f ? OligerLoader.readFile(data, f.safe) : null;
             }
             const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
             const sectors = [];
@@ -207,6 +227,15 @@ function kdosFiles(dsk) {
                     formatName: 'Kempston Disc (K-DOS) Disk Image', kdos: true
                 };
             }
+            if (isSafe(data)) {
+                const { tracks, sides, step } = OligerLoader.geometry(data);
+                return {
+                    diskLabel: OligerLoader.diskName(data), tracks, sides, step,
+                    sectorsPerTrack: 10, bytesPerSector: 512, totalSize: data.length,
+                    totalSectors: tracks * sides * 10, fileCount: OligerLoader.listFiles(data).length,
+                    formatName: 'Oliger (JLO SAFE) Disk Image', safe: true
+                };
+            }
             const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
             const hasBoot = bytes.length > 207;
             let diskLabel = '';
@@ -241,6 +270,7 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(data)) return AercoLoader.setLabel(data, label || '');
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.setLabel(k, label || ''));
+            if (isSafe(data)) return OligerLoader.setDiskName(data, label || '');
             const bytes = new Uint8Array(data);
             if (bytes.length <= 207) return bytes; // no boot sector → no label area
             writeField(bytes, 192, label || '', 10);
@@ -387,6 +417,7 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(bytes)) return new Array(AercoLoader.freeBytes(bytes) / 512).fill(0);
             const k = kdosDisk(bytes);
             if (k) return new Array(KdosLoader.freeBlocks(k) * 2).fill(0);     // 512-byte sectors
+            if (isSafe(bytes)) return new Array(OligerLoader.freeCylinders(bytes) * 10).fill(0);
             const total = DidaktikLoader._totalSectors(bytes);
             const free = [];
             for (let s = 14; s < total; s++) {
@@ -442,6 +473,15 @@ function kdosFiles(dsk) {
                     name: file.name, type: t, data: payload, param1: file.startAddr || 0,
                     param2: t === 0 ? (file.basicLength || payload.length) : 0
                 }));
+            }
+            if (isSafe(data)) {
+                const type = file.type || 'B';
+                const payload = file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data || 0);
+                return OligerLoader.addFile(data, {
+                    name: file.name || 'untitled', type: Math.max(0, SAFE_TO_MDOS.indexOf(type)), data: payload,
+                    start: safeStart(type, file.startAddr || 0),
+                    param2: type === 'P' ? (file.basicLength || payload.length) : 0x8000
+                });
             }
             const bytes = new Uint8Array(data);
             const payload = file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data || 0);
@@ -505,6 +545,7 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(data)) return AercoLoader.deleteFile(data, fileInfo.firstSec);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.deleteFile(k, fileInfo.firstSec));
+            if (isSafe(data)) return OligerLoader.deleteFile(data, fileInfo.firstSec);
             const bytes = new Uint8Array(data);
             const total = DidaktikLoader._totalSectors(bytes);
             let s = fileInfo.firstSec, guard = 0;
@@ -525,6 +566,7 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(data)) return AercoLoader.renameFile(data, fileInfo.firstSec, newName);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.renameFile(k, fileInfo.firstSec, newName || ''));
+            if (isSafe(data)) return OligerLoader.changeFile(data, fileInfo.firstSec, { name: newName || '' });
             const bytes = new Uint8Array(data);
             const off = DidaktikLoader._findDirEntry(bytes, fileInfo.firstSec);
             if (off < 0) return bytes;
@@ -541,6 +583,10 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(data)) return AercoLoader.setStart(data, firstSec, value);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.setParam1(k, firstSec, value));
+            if (isSafe(data)) {
+                const f = safeFiles(data).find(x => x.firstSec === firstSec);
+                return OligerLoader.changeFile(data, firstSec, f && f.type !== 'S' ? { start: safeStart(f.type, value) } : {});
+            }
             const bytes = new Uint8Array(data);
             const off = DidaktikLoader._findDirEntry(bytes, firstSec);
             if (off < 0) return bytes;
@@ -558,6 +604,7 @@ function kdosFiles(dsk) {
             if (AercoLoader.isExplorerDisk(data)) return AercoLoader.swapFiles(data, firstSecA, firstSecB);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.swapFiles(k, firstSecA, firstSecB));
+            if (isSafe(data)) return OligerLoader.swapFiles(data, firstSecA, firstSecB);
             const bytes = new Uint8Array(data);
             const a = DidaktikLoader._findDirEntry(bytes, firstSecA);
             const b = DidaktikLoader._findDirEntry(bytes, firstSecB);
