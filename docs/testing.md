@@ -480,9 +480,9 @@ With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT 
 
 ## `tests/larken-test.html`
 
-**The Larken disk system.** Without files: both orders of the ROM and the refusal of an LKDOS for another board, the cartridge's paging over every fetch address, the ports, and the catalogue and geometry on disks made in the suite. The controller's timing is `oliger-test`'s.
+**The Larken disk system.** Without files: both orders of the ROM, O3's ports, and the refusal of an LKDOS for an unknown board, the cartridge's paging over every fetch address, the ports, and the catalogue and geometry on disks made in the suite. The controller's timing is `oliger-test`'s.
 
-With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`, `LOAD` of a program and of 6000 bytes of code compared one by one, on a 42 x 2, an 80 x 1 and a 40 x 1 disk with its empty side, `GOTO 1`, `CAT` with no disk, `SAVE` and `ERASE` checked on the image's bytes and by loading back, and a write-protected `SAVE`. Everything is written to copies in memory. It counts read commands, since **LKDOS retries quietly**. Loading code takes four for two blocks: the catalogue, the first block twice, the second. Real disks, the `AUTOSTART` menu, L3F and O3 come from `headless/larken/` and are skipped when absent.
+With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`, `LOAD` of a program and of 6000 bytes of code compared one by one, on a 42 x 2, an 80 x 1 and a 40 x 1 disk with its empty side, `GOTO 1`, `CAT` with no disk, `SAVE` and `ERASE` checked on the image's bytes and by loading back, and a write-protected `SAVE`. Everything is written to copies in memory. With `headless/larken/lkdos-o3.rom` O3 saves a file that O3 and L3 both load back. It counts read commands, since **LKDOS retries quietly**. Loading code takes four for two blocks: the catalogue, the first block twice, the second. Real disks, the `AUTOSTART` menu, L3F and O3 come from `headless/larken/` and are skipped when absent.
 
 ## `tests/larken-ramdisk-test.html`
 

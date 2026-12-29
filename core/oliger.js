@@ -30,6 +30,22 @@ export const OLIGER_SKEW = 2;
 const FDC_PORTS = [0x8F, 0x9F, 0xAF, 0xBF];     // in the order of the WD1770's registers
 const SELECT_PORT = 0xB7;
 
+/** Board A by itself: LKDOS O3 drives it from Larken's cartridge (core/larken.js) */
+export const oligerDiskBoard = {
+    isFdcPort: (low) => FDC_PORTS.includes(low),
+    portIn: (fdc, low) => fdc.read(FDC_PORTS.indexOf(low)),
+    /** True when the port is the board's */
+    portOut(fdc, low, val) {
+        if (low === SELECT_PORT) {
+            fdc.select(val & 0x0F, val >> 7, !(val & 0x40));
+            return true;
+        }
+        if (!FDC_PORTS.includes(low)) return false;
+        fdc.write(FDC_PORTS.indexOf(low), val);
+        return true;
+    }
+};
+
 export class Oliger {
     constructor() {
         this.rom = null;
@@ -76,18 +92,10 @@ export class Oliger {
         else if (Oliger.isSwitch(addr)) this.active = false;
     }
 
-    isFdcPort(low) { return FDC_PORTS.includes(low); }
+    isFdcPort(low) { return oligerDiskBoard.isFdcPort(low); }
 
-    portIn(low) { return this.fdc.read(FDC_PORTS.indexOf(low)); }
+    portIn(low) { return oligerDiskBoard.portIn(this.fdc, low); }
 
     /** True when the port is the interface's */
-    portOut(low, val) {
-        if (low === SELECT_PORT) {
-            this.fdc.select(val & 0x0F, val >> 7, !(val & 0x40));
-            return true;
-        }
-        if (!this.isFdcPort(low)) return false;
-        this.fdc.write(FDC_PORTS.indexOf(low), val);
-        return true;
-    }
+    portOut(low, val) { return oligerDiskBoard.portOut(this.fdc, low, val); }
 }
