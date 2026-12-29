@@ -228,8 +228,87 @@ wait:   ld a, $F0
             assert(disk.sectorsPerTrack === 5 && disk.readSector(0, 0, 5)[1023] === 5 && !disk.readSector(0, 0, 6), 'a 10 x 512 disk formatted to 5 x 1024 becomes that');
         }
 
+        const pattern = (n, k) => Uint8Array.from({ length: n }, (_, i) => (i * k + (i >> 8)) & 0xFF);
+        const same = (a, b) => !!a && a.length === b.length && a.every((x, i) => x === b[i]);
+
+        /** The calls the Explorer makes, on both kinds of disk */
+        function editing() {
+            const L = AercoLoader, throws = (f) => { try { f(); } catch (e) { return e.message; } return ''; };
+            const byName = (d, n) => L.explorerFiles(d).find(f => f.name === n);
+            const read = (d, n) => L.readFile(d, byName(d, n).firstSec);
+
+            section('the Explorer: DOS disks');
+            const dos = makeDosDisk();
+            for (const t of [0, 1, 2, 3]) dos[0x200] |= 0x80 >> t;
+            dos[0x210] |= 0x80 >> 2 | 0x80 >> 5;                    // side 1: tracks 2 and 5
+            dos.set(pattern(5103, 7), 4 * TRACK + 17); dos.set(pattern(6000, 7).subarray(5103), 5 * TRACK);
+            assert(same(read(dos, 'code'), pattern(6000, 7)), 'a file is read past its header, over two tracks');
+            assert(byName(dos, 'data').length === TRACK && read(dos, 'data').length === TRACK, 'type 4: whole tracks');
+            const free = L.freeBytes(dos);
+            assert(free === (79 - 5) * TRACK, 'free tracks by the map', String(free));
+            const body = pattern(9000, 13), was = dos.slice();
+            let d = L.addFile(dos, { name: 'added', type: 'B', data: body, startAddr: 0x7000 });
+            const f = byName(d, 'added'), e = d.subarray(0x220 + 4 * 32);
+            assert(same(read(d, 'added'), body) && f.startAddr === 0x7000 && f.ext === 'BIN' && L.freeBytes(d) === free - 2 * TRACK && same(dos, was),
+                'add: read back the same, two tracks taken, the image given is not touched');
+            assert(same(d.subarray(f.firstSec * 2 * TRACK, f.firstSec * 2 * TRACK + 17), e.subarray(0, 17)) && d[0x220 + 5 * 32] === 0,
+                'its first track begins with its entry, and the next entry is empty');
+            assert(['boot', 'code', 'side1'].every(n => same(read(d, n), read(dos, n))), 'the other files are as they were');
+            d = L.renameFile(d, f.firstSec, 'other'); d = L.setStart(d, f.firstSec, 0x6000);
+            assert(byName(d, 'other').startAddr === 0x6000 && d[f.firstSec * 2 * TRACK + 1] === 0x6F && d[f.firstSec * 2 * TRACK + 14] === 0x60, 'a new name and address go into the header as well');
+            d = L.swapFiles(d, f.firstSec, 1);
+            assert(L.explorerFiles(d).map(x => x.name).join() === 'other,code,data,side1,boot', 'two files change places');
+            d = L.deleteFile(d, f.firstSec);
+            assert(L.explorerFiles(d).map(x => x.name).join() === 'code,data,side1,boot' && L.freeBytes(d) === free, 'delete: the tracks are free again');
+            assert(/already/.test(throws(() => L.addFile(dos, { name: 'code', type: 'B', data: body }))) && /full/.test(throws(() => {
+                let x = dos; for (let i = 0; i < 70; i++) x = L.addFile(x, { name: 'f' + i, type: 'B', data: new Uint8Array(5104) });
+            })) && /Too long/.test(throws(() => L.addFile(dos, { name: 'x', type: 'B', data: new Uint8Array(70000) }))), 'a name that is taken, a full disk and a file too long are refused');
+            const apart = L.interleave(dos, 40, true);
+            const both = L.addFile(apart, { name: 'added', type: 'B', data: body });
+            assert(L.geometry(both).sequential && same(read(both, 'added'), body) && same(read(both, 'code'), pattern(6000, 7)), 'a dump with its sides apart stays one');
+            assert(L.diskName(L.setLabel(dos, 'NEWNAME')) === 'NEWNAME' && L.diskName(L.setLabel(dos, ' ')) === 'TESTDISK', 'the disk\'s name');
+
+            section('the Explorer: RP/M disks');
+            const blank = L.createBlankRpm(), big = pattern(50000, 11);
+            assert(L.isExplorerDisk(blank) && !L.isExplorerDisk(new Uint8Array(409600)) && L.freeBytes(blank) === 188 * 2048, 'a blank data disk is known, a blank +D disk is not');
+            let r = L.addFile(blank, { name: 'big.dat', type: 'B', data: big });
+            r = L.addFile(r, { name: 'small.txt', type: 'B', data: pattern(200, 3) });
+            r = L.addFile(r, { name: 'empty', type: 'B', data: new Uint8Array(0) });
+            assert(L.isExplorerDisk(r) && L.explorerFiles(r).map(x => x.name + ' ' + x.length).join() === 'BIG.DAT 50048,SMALL.TXT 256,EMPTY 0', 'add: names in capitals, lengths in records', L.explorerFiles(r).map(x => x.name + ' ' + x.length).join());
+            const got = read(r, 'BIG.DAT');
+            assert(same(got.subarray(0, 50000), big) && got.subarray(50000).every(b => b === 0x1A), 'over two entries, the last record filled with end-of-file marks');
+            assert(L.freeBytes(r) === (188 - 25 - 1) * 2048, 'blocks taken');
+            r = L.swapFiles(r, '0:BIG.DAT', '0:EMPTY');
+            assert(L.explorerFiles(r).map(x => x.name).join() === 'EMPTY,SMALL.TXT,BIG.DAT' && same(read(r, 'BIG.DAT'), got), 'a file of two entries changes places');
+            r = L.renameFile(r, '0:BIG.DAT', 'new.bin');
+            assert(same(read(r, 'NEW.BIN'), got) && /already/.test(throws(() => L.renameFile(r, '0:NEW.BIN', 'small.txt'))) && /8 characters/.test(throws(() => L.renameFile(r, '0:NEW.BIN', '.'))), 'rename; a taken or empty name is refused');
+            r = L.deleteFile(r, '0:NEW.BIN');
+            assert(L.explorerFiles(r).length === 2 && L.freeBytes(r) === 187 * 2048, 'delete');
+            assert(/full/.test(throws(() => L.addFile(blank, { name: 'x', type: 'B', data: new Uint8Array(189 * 2048) }))), 'a file larger than the disk is refused');
+        }
+
+        async function explorer(zx, win) {
+            section('in the Explorer');
+            const open = async (bytes, name) => {
+                const dt = new DataTransfer(); dt.items.add(new File([bytes], name));
+                const input = win.document.getElementById('explorerFileInput');
+                input.files = dt.files; input.dispatchEvent(new Event('change'));
+                await until(() => win.document.getElementById('explorerFileName').textContent === name && /Aerco|DISCiPLE|MGT|\+D/i.test(win.document.getElementById('explorerInfoOutput').textContent), 60, 50);
+                return win.document.getElementById('explorerInfoOutput').textContent.replace(/\s+/g, ' ');
+            };
+            let t = await open(makeDosDisk(), 'dos.img');
+            assert(/Aerco FD-68 DOS/.test(t) && /TESTDISK/.test(t) && /40T × 2S × 10sec × 512B/.test(t) && /boot/.test(t), 'a DOS .img is listed as Aerco\'s, not as a +D disk', t.slice(0, 200));
+            t = await open(makeRpmDisk(), 'rpm.img');
+            assert(/RP\/M/.test(t) && /5sec × 1024B/.test(t) && /HELLO\.COM/.test(t), 'and an RP/M one', t.slice(0, 200));
+            t = await open(makeDosDisk().subarray(0, 204800), 'one-side.img');
+            assert(/Aerco FD-68 DOS/.test(t) && /40T × 1S/.test(t), 'one side: 204800 bytes', t.slice(0, 200));
+            t = await open(new Uint8Array(819200), 'plusd.img');
+            assert(!/Aerco/.test(t), 'any other .img is still a +D disk', t.slice(0, 120));
+        }
+
         async function runTests() {
             units();
+            editing();
             const frame = document.getElementById('app');
             frame.src = '../index.html';
             const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
@@ -242,6 +321,7 @@ wait:   ld a, $F0
             const insert = (bytes, name, drive = 0) => sp.loadFile(new File([bytes], name), drive);
             const peek = (a) => sp.memory.peek(a);
             try {
+                await explorer(zx, frame.contentWindow);
                 section('the machine');
                 await zx.ready({ machine: '48k' });
                 zx.pause();
@@ -317,7 +397,8 @@ wait:   ld a, $F0
                 if (!res.ok) { skip('headless/docs/aerco-images/aerco-rpm.img not present'); return; }
                 const image = new Uint8Array(await res.arrayBuffer());
                 await insert(image, 'rpm.img');
-                await insert(AercoLoader.createBlankRpm(), 'b.img', 1);
+                const big = pattern(40000, 11);
+                await insert(AercoLoader.addFile(AercoLoader.createBlankRpm(), { name: 'big.dat', type: 'B', data: big }), 'b.img', 1);
                 zx.pause();
                 sp.reset();
                 await zx.runFrames(320);
@@ -333,11 +414,17 @@ wait:   ld a, $F0
                     await press(['Enter']); await zx.runFrames(frames);
                 };
                 await command('rpmpip b:=ted.com', 1400);
-                const b = sp.loadedAercoDisks[1].data, ted = AercoLoader.rpmFiles(b)[0];
+                const b = sp.loadedAercoDisks[1].data, ted = AercoLoader.rpmFiles(b)[1];
                 const at = 4 * TRACK + 0x92 * 2048;
                 assert(ted && ted.name === 'TED.COM' && ted.length === 16896 &&
-                    b.subarray(4 * TRACK + 4096, 4 * TRACK + 4096 + 16896).every((x, i) => x === image[at + i]),
+                    AercoLoader.readFile(b, '0:TED.COM').every((x, i) => x === image[at + i]),
                     'RPMPIP copies TED.COM to drive B, 16896 bytes the same', ted && ted.name + ' ' + ted.length);
+                await command('rpmpip b:copy.dat=b:big.dat', 100);
+                const done = () => AercoLoader.rpmFiles(sp.loadedAercoDisks[1].data).some(f => f.name === 'COPY.DAT' && f.length === 40064);
+                for (let i = 0; i < 60 && !done(); i++) await zx.runFrames(100);
+                const copy = AercoLoader.readFile(sp.loadedAercoDisks[1].data, '0:COPY.DAT');
+                assert(done() && copy.subarray(0, 40000).every((x, i) => x === big[i]), 'RP/M reads a file the Explorer\'s code wrote, over two entries, and writes the same',
+                    AercoLoader.rpmFiles(sp.loadedAercoDisks[1].data).map(f => f.name + ' ' + f.length).join());
             } finally {
                 FLAGS.forEach((f, i) => { sp[f] = was[i]; });
                 sp.updateBetaDiskPagingFlag();

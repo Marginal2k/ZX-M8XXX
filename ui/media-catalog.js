@@ -349,12 +349,12 @@ export function initMediaCatalog({ getSpectrum, showMessage, updateDriveSelector
                         row.title = 'Boot file (auto-run on TR-DOS startup)';
                     }
                 }
-                // the Explorer does not read SAFE, LKDOS and Aerco disks yet
-                if (openInExplorer && media && media.data && !isOliger && !isLarken && !isAerco) {
+                // the Explorer does not read SAFE and LKDOS disks yet
+                if (openInExplorer && media && media.data && !isOliger && !isLarken) {
                     row.style.cursor = 'pointer';
                     row.addEventListener('dblclick', () => {
-                        const ext = isD80 ? 'd80' : isOPD ? 'opd' : isMGT ? 'mgt' : isDSK ? 'dsk' : 'trd';
-                        openInExplorer(media.data, media.name || ('disk.' + ext));
+                        const ext = isAerco ? 'img' : isD80 ? 'd80' : isOPD ? 'opd' : isMGT ? 'mgt' : isDSK ? 'dsk' : 'trd';
+                        openInExplorer(media.data, isAerco && !/\.img$/i.test(media.name || '') ? 'disk.img' : media.name || ('disk.' + ext));
                     });
                     if (!row.title) row.title = 'Double-click: open in Explorer';
                 }

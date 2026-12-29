@@ -14,6 +14,7 @@ import { fmtAddr, fmtAddrPair, parseAddr } from '../core/addr-format.js';
 import { TRDLoader, SCLLoader, MGTLoader, MDRLoader, OPDLoader, DidaktikLoader } from '../core/loaders.js';
 import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
+import { AercoLoader } from '../core/loaders/disk-aerco.js';
 import { parseSpecscii, renderGrid, encodeBannerEntries, decodeBannerNames,
          bannerNamesToSpecscii, isBannerName, lastContentRow, BANNER_MAX_ROWS } from '../core/specscii.js';
 import { shapeBasicEntry, isMonoloader, splitMonoloader, setTrdBasicAutostart } from './disk-file-copy.js';
@@ -1487,13 +1488,15 @@ export function initExplorerEditors(ctx) {
     function diskEditorNewDidaktik(panel, variant = 'd80') {
         panel.fileType = 'didaktik';
         // 'kdi' / 'kdi-ss': a K-DOS disk, edited through the same (MDOS) editor
-        if (variant === 'kdi' || variant === 'kdi-ss') {
+        if (variant === 'rpm') {                 // Aerco RP/M, likewise
+            panel.rawData = AercoLoader.createBlankRpm();
+        } else if (variant === 'kdi' || variant === 'kdi-ss') {
             panel.rawData = new Uint8Array(KdosLoader.createBlank('', variant === 'kdi-ss' ? { tracks: 40, sides: 1 } : {}).toBuffer());
         } else {
             panel.rawData = (variant === 'd40') ? DidaktikLoader.createBlankD40('') : DidaktikLoader.createBlankD80('');
         }
         panel.parsedFile = ctx.explorerParseDidaktik(panel.rawData);
-        panel.fileName = variant.startsWith('kdi') ? 'new.kdi' : (variant === 'd40') ? 'new.d40' : 'new.d80';
+        panel.fileName = variant === 'rpm' ? 'new.img' : variant.startsWith('kdi') ? 'new.kdi' : (variant === 'd40') ? 'new.d40' : 'new.d80';
         panel.selection.clear();
         panel.expandedBlock = -1;
         panel.diskFiles = [];        // fresh load → no carried-over soft-delete marks
@@ -1791,8 +1794,8 @@ export function initExplorerEditors(ctx) {
                 const addrLabel = isBasic ? 'LINE' : 'Addr';
                 const addrVal = isBasic ? String(f.startAddr) : fmtAddr(f.startAddr || 0);
                 html += `<div class="editor-inline-edit" data-edit-idx="${i}">`;
-                html += `<input type="text" data-field="name" value="${escapeHtml(f.name)}" maxlength="10" placeholder="Name" class="editor-input">`;
-                html += `<input type="text" data-field="addr" value="${addrVal}" maxlength="5" placeholder="${addrLabel}" class="editor-input editor-input-short">`;
+                html += `<input type="text" data-field="name" value="${escapeHtml(f.name)}" maxlength="${info.rpm ? 12 : 10}" placeholder="Name" class="editor-input">`;
+                if (!info.rpm) html += `<input type="text" data-field="addr" value="${addrVal}" maxlength="5" placeholder="${addrLabel}" class="editor-input editor-input-short">`;
                 html += `<button class="editor-apply-btn" data-action="didaktik-apply" data-idx="${i}">Apply</button>`;
                 html += '</div>';
             }
@@ -1802,14 +1805,14 @@ export function initExplorerEditors(ctx) {
         const dkDeleted = panel.diskFiles.filter(f => f.deleted).length;
         const dkActive = panel.diskFiles.length - dkDeleted;
         const dkDelTag = dkDeleted > 0 ? ` (+${dkDeleted} deleted, flushed on save)` : '';
-        panel.dom.statusSpan.textContent = `${dkActive} files — ${info.kdos ? (freeSec / 2) + 'K' : freeSec} free${dkDelTag}`;
+        panel.dom.statusSpan.textContent = `${dkActive} files — ${info.kdos || info.aerco ? (freeSec / 2) + 'K' : freeSec} free${dkDelTag}`;
         ctx.editorUpdateToolbar();
     }
 
     function didaktikEditorExtractSelection(panel, format) {
         const sorted = ctx.editorSelectedSorted(panel);
         if (sorted.length === 0) return;
-        const baseName = (panel.fileName || 'extract').replace(/\.(d40|d80)$/i, '');
+        const baseName = (panel.fileName || 'extract').replace(/\.(d40|d80|img)$/i, '');
         const asHobeta = format === 'hobeta';
         // MDOS type char → TR-DOS extension (Hobeta uses TR-DOS conventions)
         const mdosToTrd = { P: 'B', B: 'C', N: 'D', C: 'D', S: 'C', Q: '#' };
@@ -1821,7 +1824,7 @@ export function initExplorerEditors(ctx) {
                 const hob = ctx.buildHobeta({ name: trimName, ext: trdExt, startAddress: file.startAddr || 0, length: file.length, data: body });
                 return { name: trimName + '.' + ctx.trdExtToHobetaExt(trdExt), data: hob };
             }
-            return { name: `${trimName}.${file.ext}`, data: body };
+            return { name: file.ext ? `${trimName}.${file.ext}` : trimName, data: body };
         };
         if (sorted.length === 1) {
             const { name, data } = mk(panel.diskFiles[sorted[0]]);
@@ -1922,7 +1925,14 @@ export function initExplorerEditors(ctx) {
         const nameInput = editRow.querySelector('[data-field="name"]');
         const addrInput = editRow.querySelector('[data-field="addr"]');
         let bytes = panel.rawData;
-        if (nameInput) bytes = DidaktikLoader.renameFile(bytes, f, nameInput.value);
+        if (nameInput) {
+            try { bytes = DidaktikLoader.renameFile(bytes, f, nameInput.value); }
+            catch (err) {                                   // Aerco: a bad name, or one that is taken
+                nameInput.title = err.message;
+                nameInput.style.color = 'var(--accent)';
+                return;
+            }
+        }
         if (addrInput) {
             const v = f.type === 'P' ? parseInt(addrInput.value, 10)
                                      : (parseAddr(addrInput.value) ?? NaN);
@@ -1943,7 +1953,11 @@ export function initExplorerEditors(ctx) {
             for (const f of del) out = DidaktikLoader.deleteFile(out, { firstSec: f.firstSec });
         }
         const isD40 = /\.d40$/i.test(panel.fileName || '');
-        const kdos = DidaktikLoader.getDiskInfo(out).kdos;
+        const info = DidaktikLoader.getDiskInfo(out), kdos = info.kdos;
+        if (info.aerco) {
+            downloadFile((panel.fileName || 'disk').replace(/\.(img|mgt)$/i, '') + '.img', out);
+            return;
+        }
         const keepDsk = kdos && /\.dsk$/i.test(panel.fileName || '');
         const baseName = (panel.fileName || 'disk').replace(/\.(d40|d80|kdi|dsk)$/i, '');
         downloadFile(baseName + (kdos ? (keepDsk ? '.dsk' : '.kdi') : isD40 ? '.d40' : '.d80'), out);
@@ -2415,7 +2429,7 @@ export function initExplorerEditors(ctx) {
                 let dataOff = off;
                 for (const f of parsed.files) { f.offset = dataOff; dataOff += f.sectors * 256; }
             }
-        } else if (innerExt === 'mgt' || (innerExt === 'img' && (innerData.length === 819200 || innerData.length === 409600))) {
+        } else if (innerExt === 'mgt' || (innerExt === 'img' && (innerData.length === 819200 || innerData.length === 409600 || AercoLoader.isExplorerDisk(innerData)))) {
             parsed = ctx.explorerParseMGT(innerData);
         } else if (innerExt === 'mdr') {
             parsed = ctx.explorerParseMDR(innerData);

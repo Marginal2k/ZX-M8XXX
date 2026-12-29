@@ -958,8 +958,8 @@ export function initExplorerViews(xp) {
             sectorMap = buildOPDSectorMap(xp.explorerData, xp.explorerParsed.files, xp.explorerParsed.info);
         } else if (t === 'mdr') {
             sectorMap = buildMDRSectorMap(xp.explorerData, xp.explorerParsed.files);
-        } else if (t === 'didaktik' && xp.explorerParsed.kdos) {
-            xp.diskmapGridContainer.innerHTML = '<div class="explorer-empty">No disk map for K-DOS disks</div>';
+        } else if (t === 'didaktik' && (xp.explorerParsed.kdos || xp.explorerParsed.aerco)) {
+            xp.diskmapGridContainer.innerHTML = `<div class="explorer-empty">No disk map for ${xp.explorerParsed.kdos ? 'K-DOS' : 'Aerco'} disks</div>`;
             xp.diskmapSectorMap = null;
             return;
         } else if (t === 'didaktik') {
@@ -1328,7 +1328,7 @@ export function initExplorerViews(xp) {
             const file = xp.explorerParsed.files[i];
             const ext = file.name.split('.').pop().toLowerCase();
             if (!supportedZipExts.includes(ext)) continue;
-            if (ext === 'img' && file.size !== 819200 && file.size !== 409600) continue;
+            if (ext === 'img' && file.size !== 819200 && file.size !== 409600 && file.size !== 204800) continue;
 
             let extraInfo = '';
             if (ext === 'rzx' && file.data && file.data.length > 10) {

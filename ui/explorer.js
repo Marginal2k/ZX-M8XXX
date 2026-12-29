@@ -15,6 +15,7 @@ import {
 import { TRDLoader, SCLLoader, MGTLoader, MDRLoader, OPDLoader, DidaktikLoader, UDILoader, sclChecksum } from '../core/loaders.js';
 import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
+import { AercoLoader } from '../core/loaders/disk-aerco.js';
 import { BASIC_TOKENS, decodeBasicProgram } from '../core/basic-tokens.js';
 import { parseSamTapeHeader } from '../core/sam/sam-tape.js';
 import { proDosImage, listProDosFiles, proDosUsage } from '../core/sam/prodos-fs.js';
@@ -792,7 +793,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             // Detect file type (.img is a DISCiPLE/+D alias for .mgt, but only for valid MGT sizes;
             // an HC raw image is converted to a DSK with real geometry and handled as one)
             let ext = file.name.split('.').pop().toLowerCase();
-            const isMgtSize = explorerData.length === 819200 || explorerData.length === 409600;
+            const isMgtSize = isPlainImg(explorerData);
             if (ext === 'img' && !isMgtSize) {
                 const hc = hcRawToDsk(explorerData, file.name);
                 if (hc) { explorerData = hc.dsk; explorerPendingHcRaw = hc.hcRaw; ext = 'dsk'; }
@@ -876,7 +877,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 explorerParsed = explorerParseMGT(explorerData);
                 break;
             case 'img':
-                if (explorerData.length === 819200 || explorerData.length === 409600) {
+                if (isPlainImg(explorerData)) {
                     explorerParsed = explorerParseMGT(explorerData);
                 } else {
                     explorerParsed = { type: 'unknown', size: explorerData.length };
@@ -1760,6 +1761,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
 
     // MGT disk image parser
     function explorerParseMGT(data) {
+        if (AercoLoader.isExplorerDisk(data)) return explorerParseDidaktik(data);     // the same size
         const files = MGTLoader.listFiles(data);
         const info = MGTLoader.getDiskInfo(data);
 
@@ -1873,7 +1875,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
         const info = DidaktikLoader.getDiskInfo(data);
         const files = DidaktikLoader.listFiles(data);
         explorerBlocks = files;
-        return { type: 'didaktik', files: files, info: info, size: data.length };
+        return { type: 'didaktik', files: files, info: info, size: data.length, ...(info.aerco && { aerco: true }) };
     }
 
     // Hobeta file parser
@@ -1891,6 +1893,9 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             size: data.length
         };
     }
+
+    // An .img that needs no conversion: +D/DISCiPLE by its size, or Aerco by its contents
+    const isPlainImg = (d) => d.length === 819200 || d.length === 409600 || AercoLoader.isExplorerDisk(d);
 
     // An HC raw image (.img): converted to a DSKImage with real geometry
     // (core/loaders/disk-hc.js) so it is listed, extracted and edited exactly
@@ -1958,7 +1963,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             const supportedExts = ['tap', 'tzx', 'sna', 'z80', 'szx', 'rzx', 'trd', 'scl', 'udi', 'mgt', 'img', 'mdr', 'opd', 'opu', 'd40', 'd80', 'dsk', 'kdi', 'cpm'];
             const supportedFiles = files.filter(f => {
                 const ext = f.name.split('.').pop().toLowerCase();
-                if (ext === 'img') return f.data && (f.data.length === 819200 || f.data.length === 409600 ||
+                if (ext === 'img') return f.data && (isPlainImg(new Uint8Array(f.data)) ||
                     HcDiskLoader.isRaw(f.data));
                 return supportedExts.includes(ext);
             });
@@ -1983,7 +1988,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 explorerData = new Uint8Array(zipFile.data);
                 explorerFileName.textContent = `${explorerZipParentName} > ${zipFile.name}`;
                 explorerFileSize.textContent = `(${explorerData.length.toLocaleString()} bytes)`;
-                const isMgtSize = explorerData.length === 819200 || explorerData.length === 409600;
+                const isMgtSize = isPlainImg(explorerData);
                 explorerFileType = (ext === 'img' && isMgtSize) ? 'mgt' : ext;
                 if (ext === 'img' && !isMgtSize) {
                     const hc = hcRawToDsk(explorerData, zipFile.name);
@@ -3597,7 +3602,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
 
         const snapModified = isSnapshot && panel.snapshotDirty && panel.snapshotDirty.size > 0;
         // An HC raw .img is edited as a DSK but saved back as .img
-        const saveAs = (isDsk && panel.parsedFile && panel.parsedFile.hcRaw) ? 'img' : t;
+        const saveAs = panel.parsedFile && ((isDsk && panel.parsedFile.hcRaw) || panel.parsedFile.aerco) ? 'img' : t;
         btnEditorSave.textContent = t ? `Save ${saveAs.toUpperCase()}${snapModified ? ' *' : ''}` : 'Save';
         btnEditorSave.disabled = !t || (isSnapshot && !snapModified);
 
@@ -3671,7 +3676,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
     function updatePanelHeader(panel) {
         // a K-DOS disk is edited as 'didaktik' (see disk-didaktik.js) but is a KDI
         const kdi = panel.fileType === 'didaktik' && /\.(kdi|dsk)$/i.test(panel.fileName || '');
-        panel.dom.formatSpan.textContent = kdi ? 'KDI' : panel.fileType ? panel.fileType.toUpperCase() : '';
+        const aerco = panel.fileType === 'didaktik' && panel.parsedFile && panel.parsedFile.aerco;
+        panel.dom.formatSpan.textContent = kdi ? 'KDI' : aerco ? (panel.parsedFile.info.rpm ? 'RP/M' : 'AERCO') : panel.fileType ? panel.fileType.toUpperCase() : '';
         panel.dom.nameSpan.textContent = panel.fileName || 'Empty';
     }
 
@@ -4572,6 +4578,13 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             panel.parsedFile = parsed || { type: panel.fileType, files: [], size: data.length };
             updatePanelHeader(panel);
             diskEditorRenderFileList(panel);
+        } else if ((ext === 'img' || ext === 'mgt') && AercoLoader.isExplorerDisk(panel.rawData)) {
+            // Aerco FD-68 (its DOS, RP/M): the MDOS editor, by way of DidaktikLoader
+            panel.fileType = 'didaktik';
+            panel.parsedFile = parsed || explorerParseDidaktik(panel.rawData);
+            didaktikEditorExtractFiles(panel);
+            updatePanelHeader(panel);
+            didaktikEditorRenderFileList(panel);
         } else if (ext === 'mgt' || (ext === 'img' && (data.length === 819200 || data.length === 409600))) {
             panel.fileType = 'mgt';
             panel.blocks = [];
@@ -4794,9 +4807,12 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 if (idx < 0 || idx >= panel.diskFiles.length) continue;
                 const f = panel.diskFiles[idx];
                 const isBASIC = f.type === 'P';
+                const aerco = panel.parsedFile && panel.parsedFile.aerco;
                 result.push({
                     name: f.name.replace(/\s+$/, ''),
-                    ext: f.ext,
+                    // Aerco's own extensions mean nothing to the other formats
+                    ext: aerco ? (isBASIC ? 'B' : 'C') : f.ext,
+                    cpmName: aerco && panel.parsedFile.info.rpm ? f.name : undefined,
                     type: isBASIC ? 0 : 3,
                     addr: isBASIC ? 0 : (f.startAddr || 0),
                     autostart: isBASIC ? ((f.startAddr > 0 && f.startAddr < 32768) ? f.startAddr : null) : null,
@@ -5043,6 +5059,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 f.type = f.ext === 'B' ? 0 : 3;
             }
         } else if (dstType === 'didaktik') {
+            // RP/M keeps the extension of a +3DOS or CP/M file
+            if (srcType === 'dsk') f.cpmName = f.ext ? `${f.name.trimEnd()}.${f.ext.trimEnd()}` : f.name;
             f.name = (f.name + '          ').substring(0, 10).replace(/\s+$/, '') || 'untitled';
             if (f.type === undefined) f.type = f.ext === 'B' ? 0 : 3;
         } else if (isTapOrTzx(dstType)) {
@@ -5055,6 +5073,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 f.type = el === 'BAS' ? 0 : 3;
             }
         } else if (dstType === 'dsk') {
+            if (f.cpmName) [f.name, f.ext] = [...f.cpmName.split('.'), ''];     // off an RP/M disk
             f.name = (f.name + '        ').substring(0, 8).replace(/\s+$/, '') || 'untitled';
             // Map TR-DOS/MGT/MDR single-char extensions to +3DOS conventions
             if (srcType === 'trd' || srcType === 'scl' || srcType === 'mgt' || srcType === 'mdr' || srcType === 'opd' || isSnapshotType(srcType)) {
@@ -5136,7 +5155,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             const isBasic = (file.type === 0);
             try {
                 panel.rawData = DidaktikLoader.addFile(panel.rawData, {
-                    name: (file.name || 'untitled').substring(0, 10),
+                    name: panel.parsedFile && panel.parsedFile.aerco && panel.parsedFile.info.rpm
+                        ? (file.cpmName || file.name || 'untitled') : (file.name || 'untitled').substring(0, 10),
                     type: isBasic ? 'P' : 'B',
                     data: file.rawData,
                     declaredLength: file.declaredLength,
@@ -5462,6 +5482,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             case 'd80': diskEditorNewDidaktik(panel, 'd80'); break;
             case 'kdi': diskEditorNewDidaktik(panel, 'kdi'); break;
             case 'kdi-ss': diskEditorNewDidaktik(panel, 'kdi-ss'); break;
+            case 'rpm': diskEditorNewDidaktik(panel, 'rpm'); break;
             case 'zip': zipEditorNewZip(panel); break;
             default:
                 if (fmt.startsWith('dsk-')) {
@@ -5516,7 +5537,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             return tag(diskEditorAddOpdFile(panel, data, hobName.substring(0, 10), ext === 'B' ? 0 : 3, addr, 0));
         }
         if (panel.fileType === 'didaktik') {
-            try { didaktikEditorAddFile(panel, data, hobName.substring(0, 10), ext, addr); return null; }
+            const rpm = panel.parsedFile && panel.parsedFile.aerco && panel.parsedFile.info.rpm;
+            try { didaktikEditorAddFile(panel, data, rpm && !hobetaFile ? fileName : hobName.substring(0, 10), ext, addr); return null; }
             catch (err) { return `${fileName}: ${err.message}`; }
         }
         if (panel.fileType === 'dsk') {
@@ -5698,8 +5720,9 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 const fileData = panel.pendingFileData;
                 const tooLarge = fileData.length > maxSize;
                 const sectors = Math.ceil(fileData.length / DidaktikLoader.SECTOR_SIZE);
-                diskAddName.value = hobName.substring(0, 10);
-                diskAddName.maxLength = 10;
+                const rpm = panel.parsedFile && panel.parsedFile.aerco && panel.parsedFile.info.rpm;
+                diskAddName.maxLength = rpm ? 12 : 10;
+                diskAddName.value = (rpm && !hobetaFile ? file.name : hobName).substring(0, rpm ? 12 : 10);
                 diskAddAddr.value = hobetaFile ? fmtAddr(hobetaFile.startAddress) : fmtAddr(0x8000);
                 diskAddExt.value = hobetaFile ? hobetaFile.ext : 'C';
                 diskAddFileInfo.textContent = `${fileData.length.toLocaleString()} bytes (${sectors} sector${sectors !== 1 ? 's' : ''}, ${free} free)` +
