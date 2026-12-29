@@ -126,6 +126,16 @@
                 'a dump straight off the chip (A8 and A9 crossed) is put in order');
             const other = makeRom(); other.set([0, 0, 0, 0], 0x1000);
             assert(/another disk board/.test(refusal(() => prepareLarkenRom(other))), 'an LKDOS for another board is refused, saying so');
+            const o3 = makeRom(); o3.set([0xD3, 0xB7, 0xD3, 0x8F], 0x1000);
+            const o = new Larken();
+            o.loadRom(swapped(o3));
+            const mine = [];
+            for (let p = 0; p < 256; p++) if (o.isFdcPort(p)) mine.push(p.toString(16));
+            o.portOut(0xB7, 0x82); o.portOut(0x9F, 7); o.portOut(0xBF, 9);
+            assert(o.onOligerBoard && !l.onOligerBoard && mine.join() === '8f,9f,af,bf' && !o.portOut(8, 1) && !o.portOut(16, 1) &&
+                [o.fdc.selected, o.fdc.side, o.portIn(0x9F), o.portIn(0xBF)].join() === '2,1,7,9', 'O3 has the ports of the Oliger disk board, not Larken\'s', mine.join());
+            o.loadRom(straight);
+            assert(!o.onOligerBoard && o.isFdcPort(16) && !o.isFdcPort(0x8F), 'and L3 after it Larken\'s again');
             assert(/not an LKDOS/.test(refusal(() => prepareLarkenRom(new Uint8Array(8192)))) &&
                 /8KB/.test(refusal(() => prepareLarkenRom(new Uint8Array(16384)))), 'and so is any other file');
             let data = false;
@@ -423,8 +433,38 @@
                     await boot(); await cat();
                     assert(/lambert April 17/.test(screenText(sp)), 'L3F reads it as well', shown());
                 } else skip('headless/larken/larken-l3f.rom not present');
-                if (o3) assert(/another disk board/.test(refusal(() => prepareLarkenRom(o3))), 'O3, for the Oliger board, is refused');
-                else skip('headless/larken/lkdos-o3.rom not present');
+                if (o3) {
+                    sp.larken.loadRom(o3);
+                    await insert(makeDisk(42, 2), 'o3.img');
+                    zx.pause();
+                    await boot(); await cat();
+                    assert(sp.larken.onOligerBoard && /TESTDISK/.test(screenText(sp)) && /042\/002/.test(screenText(sp)), 'O3 on the Oliger disk board: CAT', shown());
+                    await boot();
+                    for (let i = 0; i < 6000; i++) sp.memory.write(0xA000 + i, (i * 13 + (i >> 6)) & 0xFF);
+                    await dos(); await type('s"mine.C1"'); await extended(['i']); await type('40960,6000'); await enter(700);
+                    const saved = sp.loadedLarkenDisks[0].data.slice(), said = shown();
+                    // read back by L3: the disks are the same
+                    for (const [which, rom] of [['O3', o3], ['L3', l3]]) {
+                        sp.larken.loadRom(rom);
+                        await insert(saved, 'o3.img');
+                        zx.pause();
+                        await boot();
+                        for (let i = 0; i < 6000; i++) sp.memory.write(0xA000 + i, 0x55);
+                        await load('mine.C1', true);
+                        let wrong = 0;
+                        for (let i = 0; i < 6000; i++) if (sp.memory.peek(0xA000 + i) !== ((i * 13 + (i >> 6)) & 0xFF)) wrong++;
+                        assert(wrong === 0 && names() === 'prog.B1,bytes.C1,mine.C1', `what O3 saved, ${which} loads`, `${wrong} differ ${names()} ${said}`);
+                    }
+                    $('chkLarken').checked = true;
+                    const pick = new (frame.contentWindow.DataTransfer)();
+                    pick.items.add(new frame.contentWindow.File([o3], 'lkdos-o3.rom'));
+                    $('romLarkenInput').files = pick.files;
+                    $('romLarkenInput').dispatchEvent(new frame.contentWindow.Event('change'));
+                    await until(() => sp.larken.onOligerBoard && /O3/.test($('larkenStatus').textContent), 100, 50);
+                    zx.pause();
+                    assert(sp._larkenOn && /Oliger disk board/.test($('larkenStatus').textContent) && $('larkenRomName').textContent === 'lkdos-o3.rom',
+                        'Load ROM takes O3, and the row says which board', $('larkenStatus').textContent + ' ' + $('larkenRomName').textContent);
+                } else skip('headless/larken/lkdos-o3.rom not present');
             } finally {
                 delete sp.larken.portOut;
                 FLAGS.forEach((f, i) => { sp[f] = was[i]; });

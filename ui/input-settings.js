@@ -1302,7 +1302,7 @@ export function initInputSettings({
         updateIfaceRomName('larken');
         larkenStatus.textContent = !sp.profile.timexAy ? 'TC2068 only'
             : !romData['larken-l3.rom'] ? '(larken-l3.rom required)'
-            : sp._larkenOn ? 'the other disk interfaces are off meanwhile'
+            : sp._larkenOn ? (sp.larken.onOligerBoard ? 'O3, Oliger disk board; other disks off' : 'the other disk interfaces are off meanwhile')
             : sp.larkenEnabled && sp._oligerOn ? 'off while the Oliger is on' : '';
     }
 
