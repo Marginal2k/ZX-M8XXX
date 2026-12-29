@@ -60,6 +60,18 @@ export class LarkenLoader {
         return one === two ? data.length > (data[TRACKS] + 4) * BLOCK : two > one;
     }
 
+    /** A disk as Larken's FORMAT program leaves it, for a 6 ms drive */
+    static createBlank(name = 'BLANK', { tracks = 40, sides = 2 } = {}) {
+        const d = new Uint8Array(tracks * sides * BLOCK);
+        d.set([sides, tracks, 0], SIDES);
+        for (let n = 0; n < 164; n++) d[MAP + n] = n && n < tracks * 2 && !(sides === 1 && n & 1) ? n : USED;
+        let at = MAP + 164;
+        for (let i = 0; i < 100; i++, at += 34) { d.set([FILE, UNUSED], at); d.set([BLOCKS, BLOCKS_END], at + 10); }
+        d[at] = END;
+        d.set([...name].map(c => c.charCodeAt(0)), NAME);
+        return d;
+    }
+
     static diskName(data) {
         let s = '';
         for (let at = NAME; at < BLOCK && data[at]; at++) if (data[at] >= 32 && data[at] < 127) s += String.fromCharCode(data[at]);

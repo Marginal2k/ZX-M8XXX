@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Larken FORMAT Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>Larken FORMAT Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // Larken's own FORMAT program, run under LKDOS: what it leaves on a disk
+        // against the blank disk made here.
+        import { LarkenLoader } from '../core/loaders/disk-larken.js';
+        import { lkdosKeys, screenText } from './larken-util.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+        const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+        async function runTests() {
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            const sp = frame.contentWindow.spectrum;
+            const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled', 'aercoEnabled'];
+            const was = FLAGS.map(f => sp[f]);
+            const only = (...on) => { for (const f of FLAGS) sp[f] = on.includes(f); sp.updateBetaDiskPagingFlag(); };
+            const insert = async (bytes, name, drive = 0) => { await sp.loadFile(new File([bytes], name), drive); zx.pause(); };
+            try {
+                let up = true;
+                try { await zx.ready({ machine: 'tc2068' }); } catch (e) { up = false; }
+                const rom = await fetch('../roms/larken-l3.rom');
+                if (!up || sp.machineType !== 'tc2068' || !rom.ok) { skip('the TC2068 ROM or roms/larken-l3.rom is not present'); return; }
+                zx.pause();
+                sp.larken.loadRom(new Uint8Array(await rom.arrayBuffer()));
+                only('larkenEnabled');
+                const { type, press, enter, boot, dos, cat, load, shown } = lkdosKeys(zx, sp);
+                const drive = async (n) => { await dos(); await type('g' + n); await enter(50); };      // GOTO n
+                section('Larken\'s FORMAT program');
+                const sys = await fetch('../headless/larken/disk/Empty.img');
+                if (!sys.ok) { skip('headless/larken/disk/Empty.img not present'); return; }
+                await insert(new Uint8Array(await sys.arrayBuffer()), 'system.img');
+                for (const [tracks, sides] of [[40, 2], [40, 1]]) {
+                    await insert(new Uint8Array(409600).fill(0x55), 'new.img', 1);
+                    await boot();
+                    await load('FORMAT.Bl', false, 500);
+                    await type('1'); await zx.runFrames(30);
+                    await type('abc'); await press(['SYM', 'a']); await zx.runFrames(120);      // the name, STOP
+                    await type('1'); await zx.runFrames(30);                                    // drive
+                    await type('6'); await enter(20); await type(String(sides)); await enter(20);
+                    await type(String(tracks)); await enter(60);
+                    const asked = shown();
+                    await type('y');
+                    for (let i = 0; i < 60 && !/Save Format/.test(screenText(sp)); i++) await zx.runFrames(100);
+                    const made = sp.loadedLarkenDisks[1].data, mine = LarkenLoader.createBlank('abc', { tracks, sides });
+                    let n = 0;
+                    if (made.length === mine.length) while (n < mine.length && made[n] === mine[n]) n++;
+                    assert(/Save Format/.test(screenText(sp)) && same(made, mine), `${tracks} x ${sides}: byte for byte the blank disk made here`,
+                        `${made.length}/${mine.length} differ from ${n} ${asked} ${shown()}`);
+                }
+                await boot(); await drive(1); await cat();
+                assert(/Disk Name : abc/.test(screenText(sp)) && /Track.Side +040.001/.test(screenText(sp)), 'and CAT reads the one just formatted', shown());
+            } finally {
+                for (let d = 0; d < 4; d++) sp.larken.fdc.ejectDisk(d);
+                FLAGS.forEach((f, i) => { sp[f] = was[i]; });
+                sp.updateBetaDiskPagingFlag();
+            }
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>

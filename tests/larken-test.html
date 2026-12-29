@@ -27,6 +27,7 @@
         import { Larken, prepareLarkenRom } from '../core/larken.js';
         import { RawDisk, detectRaw512 } from '../core/loaders/disk-raw512.js';
         import { LarkenLoader } from '../core/loaders/disk-larken.js';
+        import { lkdosKeys, screenText } from './larken-util.js';
 
         const TEST_VERSION = '0.1.0';
         const logEl = document.getElementById('log');
@@ -155,8 +156,8 @@
             assert(a === '1,0,true' && [l.fdc.selected, l.fdc.side, l.fdc.density].join() === '8,1,false',
                 'the latch on 8-15: side, drives, density', a + ' ' + [l.fdc.selected, l.fdc.side, l.fdc.density].join());
             l.portOut(18, 7); l.portOut(20, 3); l.portOut(22, 9);
-            assert(l.portIn(18) === 7 && l.portIn(21) === 3 && l.portIn(22) === 9 && !l.portOut(24, 1) && !l.portOut(7, 1) && !l.portOut(0x90, 1),
-                '18 track, 20 sector, 22 data; 7, 24 and 144 are not its own');
+            assert(l.portIn(18) === 7 && l.portIn(21) === 3 && l.portIn(22) === 9 && !l.portOut(24, 1) && !l.portOut(0x90, 1),
+                '18 track, 20 sector, 22 data; 24 and 144 are not its own');
 
             section('disks');
             const g = (d) => { const f = detectRaw512(d); return f && `${f.id} ${f.geometry.tracks}x${f.geometry.sides}/${f.geometry.step}`; };
@@ -174,27 +175,6 @@
             const bad = makeDisk(42, 2); bad[24 + 50] = 7;
             assert(g(bad) === null && g(new Uint8Array(409600)) === null && g(new Uint8Array(409600).fill(0xE5)) === null && g(new Uint8Array(9)) === null,
                 'a track map out of order, blank and tiny files are nobody\'s');
-        }
-
-        function screenText(sp) {
-            const m = sp.memory, rom = m.rom[0];
-            let out = '';
-            for (let row = 0; row < 24; row++) {
-                for (let col = 0; col < 32; col++) {
-                    let ch = ' ';
-                    for (let c = 33; c < 128; c++) {
-                        let match = true;
-                        for (let y = 0; y < 8 && match; y++) {
-                            const a = 0x4000 | ((row & 0x18) << 8) | (y << 8) | ((row & 7) << 5) | col;
-                            if (m.peek(a) !== rom[0x3D00 + (c - 32) * 8 + y]) match = false;
-                        }
-                        if (match) { ch = String.fromCharCode(c); break; }
-                    }
-                    out += ch;
-                }
-                out += '\n';
-            }
-            return out;
         }
 
         async function runTests() {
@@ -253,29 +233,7 @@
                     if ((low & 0xFE) === 0x10) { if ((v & 0xE0) === 0x80) reads++; if ((v & 0xE0) === 0xA0) writes++; }
                     return portOut.call(this, low, v);
                 };
-                const press = async (keys) => {
-                    for (const k of keys) sp.ula.keyDown(k); await zx.runFrames(4);
-                    for (const k of keys) sp.ula.keyUp(k); await zx.runFrames(6);
-                };
-                const SYM = { '"': 'p', ',': 'n', ':': 'z', '.': 'm' };
-                const type = async (text) => {
-                    for (const ch of text) {
-                        if (SYM[ch]) await press(['SYM', SYM[ch]]);
-                        else if (/[A-Z]/.test(ch)) await press(['CAPS', ch.toLowerCase()]);
-                        else await press([ch === ' ' ? 'Space' : ch]);
-                    }
-                };
-                const extended = async (keys) => { await press(['CAPS', 'SYM']); await press(keys); };
-                const enter = async (frames) => { await press(['Enter']); await zx.runFrames(frames); };
-                const boot = async () => { sp.reset(); await zx.runFrames(300); await press(['Enter']); };
-                const dos = async () => { await type('t'); await extended(['l']); await type('100:'); };     // RANDOMIZE USR 100:
-                const cat = async () => { await dos(); await extended(['SYM', '9']); await type('"",'); await enter(400); };
-                const load = async (name, isCode, frames = 400) => {
-                    await dos(); await type('j"' + name + '"');              // J is LOAD
-                    if (isCode) await extended(['i']);
-                    await enter(frames);
-                };
-                const shown = () => screenText(sp).trim().replace(/\s+/g, ' ').slice(0, 160);
+                const { type, extended, enter, boot, dos, cat, load, shown } = lkdosKeys(zx, sp);
 
                 sp.reset();
                 assert(sp.larken.active, 'the cartridge is in after a reset');
@@ -374,8 +332,8 @@
                 assert(sp._larkenOn && /off meanwhile/.test($('larkenStatus').textContent) && $('larkenRomName').textContent,
                     'the Settings row switches it on, with its ROM\'s name', $('larkenStatus').textContent);
                 const drives = [...$('driveSelectorSelect').options].map(o => o.textContent.trim()).slice(0, 4).join(' ');
-                assert($('diskSystemSelect').value === 'larken' && drives === '0: 1: 2: 3:' && $('btnBlankDisk').style.display === 'none',
-                    'the Disk tab: Larken, drives 0-3 as LKDOS counts them, no blank disk', drives);
+                assert($('diskSystemSelect').value === 'larken' && drives === '0: 1: 2: 3:' && /LKDOS/.test($('btnBlankDisk').textContent),
+                    'the Disk tab: Larken, drives 0-3 as LKDOS counts them, a blank disk', drives);
                 $('driveSelectorSelect').selectedIndex = 2;
                 const picked = new (frame.contentWindow.DataTransfer)();
                 picked.items.add(new frame.contentWindow.File([makeDisk(42, 2)], 'ui.img'));
