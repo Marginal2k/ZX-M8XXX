@@ -14,7 +14,10 @@
  *     $08-$0F out: a latch, bit 0 side, bits 1-4 drives 0-3, bit 5 /DDEN.
  *     $10-$17: a WD1770, A2-A1 its register (16 status / command, 18 track,
  *     20 sector, 22 data). $18-$1F in: a Kempston joystick, left to the
- *     emulator's own. INTRQ and DRQ are not connected, LKDOS polls.
+ *     emulator's own. INTRQ and DRQ are not connected, LKDOS polls;
+ *   - the RAM disk, a board of its own: up to eight 32KB chips at $8000-$FFFF of
+ *     the DOCK bank, one at a time. Ports 0-7 out: bits 0-2 the chip, bit 6 lets
+ *     writes through. Batteries keep the contents.
  *
  * The ROM is not ours to ship. L3 is the version for this board; L3F differs in
  * the WD1772's step rates and works too. O3 is the same cartridge for owners of
@@ -24,6 +27,7 @@
 
 import { Wd1770 } from './wd1770.js';
 import { oligerDiskBoard } from './oliger.js';
+import { arrayToBase64 } from './utils.js';
 
 export const LARKEN_ROM_SIZE = 8192;
 export const LARKEN_ROM_FILE = 'larken-l3.rom';
@@ -71,6 +75,45 @@ export function prepareLarkenRom(data) {
     return name === 2 ? rom : rom.map((_, a) => rom[(a & ~0x300) | ((a & 0x100) << 1) | ((a & 0x200) >> 1)]);
 }
 
+const CHIP = 0x8000, CHIPS = 8;
+
+/** The 256KB RAM disk. LKDOS calls it drive 4 and formats it with FORMAT "8", */
+export class LarkenRamDisk {
+    constructor() {
+        this.data = new Uint8Array(CHIPS * CHIP).fill(0xFF);    // chip by chip, as port 7 numbers them
+        /** The DOCK bank's 8KB chunks, as a cartridge's (Memory.timexDock) */
+        this.dock = new Array(8).fill(null);
+        for (let i = 4; i < 8; i++) this.dock[i] = { data: null, writable: false };
+        this.onChange = null;               // after LKDOS has had a chip open for writing
+        this.select(0);
+    }
+
+    select(val) {
+        const wasOpen = this.dock[4].writable;
+        for (let i = 0; i < 4; i++) {
+            const at = (val & 7) * CHIP + i * 0x2000;
+            this.dock[4 + i].data = this.data.subarray(at, at + 0x2000);
+            this.dock[4 + i].writable = !!(val & 0x40);
+        }
+        if (wasOpen && this.onChange) this.onChange();
+    }
+
+    /** The contents as text to keep: base64 of each chip, nothing for one never used */
+    toText() {
+        return Array.from({ length: CHIPS }, (_, n) => {
+            const chip = this.data.subarray(n * CHIP, (n + 1) * CHIP);
+            return chip.every(b => b === 0xFF) ? '' : arrayToBase64(chip);
+        }).join();
+    }
+
+    fromText(text) {
+        text.split(',').slice(0, CHIPS).forEach((s, n) => {
+            const bytes = atob(s);
+            for (let i = 0; i < Math.min(bytes.length, CHIP); i++) this.data[n * CHIP + i] = bytes.charCodeAt(i);
+        });
+    }
+}
+
 export class Larken {
     constructor() {
         this.rom = null;
@@ -78,6 +121,7 @@ export class Larken {
         this.ram = new Uint8Array(8192);
         this.active = false;
         this.fdc = new Wd1770({ drives: 4 });
+        this.ramDisk = new LarkenRamDisk();
         /** Is the CPU reading data now (not fetching, not a debugger looking)? */
         this.isDataRead = () => false;
     }
@@ -92,10 +136,11 @@ export class Larken {
 
     hasRom() { return !!this.rom; }
 
-    /** The RAM keeps its contents: LKDOS clears it itself */
+    /** The cartridge's RAM keeps its contents: LKDOS clears it itself */
     reset(active = false) {
         this.active = active;
         this.fdc.reset();
+        this.ramDisk.select(0);
     }
 
     static isSwitch(addr) { return (addr & 0xFFF0) === 0x0060; }
@@ -121,5 +166,8 @@ export class Larken {
     portIn(low) { return this.board.portIn(this.fdc, low); }
 
     /** True when the port is the interface's */
-    portOut(low, val) { return this.board.portOut(this.fdc, low, val); }
+    portOut(low, val) {
+        if (low < 0x08) { this.ramDisk.select(val); return true; }   // a board of its own, with either disk board
+        return this.board.portOut(this.fdc, low, val);
+    }
 }

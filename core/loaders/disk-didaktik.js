@@ -10,10 +10,13 @@ import { PlusDDisk } from './disk-mgt.js';
 import { DSKLoader } from '../fdc.js';
 import { KdosLoader, KDOS_SECTORS } from './disk-kdos.js';
 import { OligerLoader, OLIGER_NO_LINE } from './disk-oliger.js';
+import { AercoLoader } from './disk-aerco.js';
 
 // The Explorer edits K-DOS (Kempston Disc) disks with the MDOS editor: every
 // DidaktikLoader call it makes hands an EDSK image with a K-DOS directory to
 // KdosLoader instead. A K-DOS file's firstSec is its first block (unique).
+// Aerco disks (its DOS, RP/M) go to AercoLoader the same way; there firstSec is
+// the first track, or the user and name.
 const KDOS_TO_MDOS = ['P', 'N', 'C', 'B'];
 function kdosDisk(data) {
     const b = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -116,6 +119,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
         }
 
         static listFiles(data) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.explorerFiles(data);
             const k = kdosDisk(data);
             if (k) return kdosFiles(k);
             if (isSafe(data)) return safeFiles(data);
@@ -161,6 +165,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
             // A file of another disk shown through the MDOS views (K-DOS in the
             // Explorer) reads itself
             if (fileInfo && typeof fileInfo.extract === 'function') return fileInfo.extract();
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.readFile(data, fileInfo.firstSec);
             const k = kdosDisk(data);
             if (k) {
                 const f = KdosLoader.listFiles(k).find(x => x.firstBlock === fileInfo.firstSec);
@@ -211,6 +216,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
         }
 
         static getDiskInfo(data) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.explorerInfo(data);
             const k = kdosDisk(data);
             if (k) {
                 const g = KdosLoader.geometry(k);
@@ -261,6 +267,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
          * space-padded). Returns a new array; no-op if the disk has no boot sector.
          */
         static setDiskLabel(data, label) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.setLabel(data, label || '');
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.setLabel(k, label || ''));
             if (isSafe(data)) return OligerLoader.setDiskName(data, label || '');
@@ -407,6 +414,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
 
         // Free data sectors (FAT entry 0x000), data area starts at sector 14.
         static _freeSectors(bytes) {
+            if (AercoLoader.isExplorerDisk(bytes)) return new Array(AercoLoader.freeBytes(bytes) / 512).fill(0);
             const k = kdosDisk(bytes);
             if (k) return new Array(KdosLoader.freeBlocks(k) * 2).fill(0);     // 512-byte sectors
             if (isSafe(bytes)) return new Array(OligerLoader.freeCylinders(bytes) * 10).fill(0);
@@ -454,6 +462,9 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
          * Throws on a full disk or full directory.
          */
         static addFile(data, file) {
+            if (AercoLoader.isExplorerDisk(data)) {
+                return AercoLoader.addFile(data, { ...file, data: new Uint8Array(file.data || 0) });
+            }
             const k = kdosDisk(data);
             if (k) {
                 const t = Math.max(0, KDOS_TO_MDOS.indexOf((file.type || 'B').charAt(0)));
@@ -531,6 +542,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
 
         /** Delete a file (free its FAT chain, clear the directory slot). Returns a new Uint8Array. */
         static deleteFile(data, fileInfo) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.deleteFile(data, fileInfo.firstSec);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.deleteFile(k, fileInfo.firstSec));
             if (isSafe(data)) return OligerLoader.deleteFile(data, fileInfo.firstSec);
@@ -551,6 +563,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
 
         /** Rename a file in place. Returns a new Uint8Array. */
         static renameFile(data, fileInfo, newName) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.renameFile(data, fileInfo.firstSec, newName);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.renameFile(k, fileInfo.firstSec, newName || ''));
             if (isSafe(data)) return OligerLoader.changeFile(data, fileInfo.firstSec, { name: newName || '' });
@@ -567,6 +580,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
          * Returns a new Uint8Array.
          */
         static setStartAddr(data, firstSec, value) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.setStart(data, firstSec, value);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.setParam1(k, firstSec, value));
             if (isSafe(data)) {
@@ -587,6 +601,7 @@ const safeStart = (type, value) => type === 'P' && value >= OLIGER_NO_LINE ? OLI
          * new Uint8Array. Used to reorder files (Move Up/Down).
          */
         static swapDirEntries(data, firstSecA, firstSecB) {
+            if (AercoLoader.isExplorerDisk(data)) return AercoLoader.swapFiles(data, firstSecA, firstSecB);
             const k = kdosDisk(data);
             if (k) return kdosBytes(KdosLoader.swapFiles(k, firstSecA, firstSecB));
             if (isSafe(data)) return OligerLoader.swapFiles(data, firstSecA, firstSecB);

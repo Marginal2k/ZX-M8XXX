@@ -484,11 +484,21 @@ With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT 
 
 With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`, `LOAD` of a program and of 6000 bytes of code compared one by one, on a 42 x 2, an 80 x 1 and a 40 x 1 disk with its empty side, `GOTO 1`, `CAT` with no disk, `SAVE` and `ERASE` checked on the image's bytes and by loading back, and a write-protected `SAVE`. Everything is written to copies in memory. With `headless/larken/lkdos-o3.rom` O3 saves a file that O3 and L3 both load back. It counts read commands, since **LKDOS retries quietly**. Loading code takes four for two blocks: the catalogue, the first block twice, the second. Real disks, the `AUTOSTART` menu, L3F and O3 come from `headless/larken/` and are skipped when absent.
 
+## `tests/larken-ramdisk-test.html`
+
+**Larken's RAM disk and the blank LKDOS disk.** The board alone: eight chips, protection, the text it is kept as. Under LKDOS: `FORMAT "8",`, `CAT`, `SAVE`, `VERIFY` (LKDOS keeps a sum of every block), loading after a reset, J at reset, and that a DCK cartridge goes first. It uses the RAM disk of the browser it runs in and puts back what was kept there.
+
+## `tests/larken-format-test.html`
+
+**Larken's own FORMAT program**, typed at like a user would, on 40 x 2 and 40 x 1. What it leaves is compared with `LarkenLoader.createBlank` byte for byte. Needs `headless/larken/disk/Empty.img`, else skipped. On its own because it is slow. The three share `tests/larken-util.js`.
+
 ## `tests/aerco-test.html`
 
 **The Aerco FD-68.** The units need no files: our loader's bytes against its source assembled on the spot, `Wd1797` (side by command bit, Not Ready, one DRQ edge a byte, 1024-byte sectors), the board's decoding and latch, and both kinds of disk made in the suite.
 
-With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B.
+With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B, then has RP/M copy a file that the Explorer's code wrote.
+
+The Explorer: add, delete, rename, reorder on both kinds of disk with no files needed, and whether an `.img` opens as Aerco's or as a +D disk.
 
 ## `tests/kempdisc-test.html`
 
