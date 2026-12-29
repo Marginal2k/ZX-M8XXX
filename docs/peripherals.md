@@ -615,7 +615,9 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **Writing:** `SAVE /`, `ERASE /`, `MOVE /` and `FORMAT /` go through Write Sector and Write Track into the image in memory; **Save → Media** gives the `.img` back and marks a disk that was written to. SAFE matches a file by name and type: `ERASE /"x" CODE`. `Wd1770` knows nothing of SAFE here: it hands the disk a sector's bytes, or the sectors found in a track's stream (`parseTrackStream`), and `RawDisk` keeps what a 10 x 512 dump can hold; the rest reads as not there. A format may add tracks (up to 84) or the second side. SAFE's one-sided `FORMAT` of a two-sided disk is saved as that one side.
 - **Blank SAFE disk** (Disk tab) is byte for byte what `FORMAT /"BLANK"` makes: 40 x 2.
 - **A dump shorter than its header** (83 tracks said, 80 there) has no sectors past its end: SAFE reports an error if a file would go there.
-- **Not done:** the NMI button, SAFE disks in the Explorer, its disks in a saved project, save states with the interface's RAM. `tests/oliger-test.html`.
+- **NMI button:** the machine's own ROM takes the NMI at `$0066`, and the fetch from `$0068` pages SAFE in, so nothing is forced. A press while SAFE is in waits until it is out (its manual forbids it there). SAFE rings seven bells, then takes a key: `1`-`0` save the machine (a 49664-byte STATE file, `LOAD /"1" ABS`), `Q`-`T` the screen as `A`-`E`, `C` stops into BASIC, Enter goes on; `N` held while pressing resets.
+- **Explorer:** an `.img` with a SAFE catalogue opens in the MDOS editor, as K-DOS disks do (`DidaktikLoader` hands it to `OligerLoader`). SAFE counts on files lying one after another in catalogue order, so every add, delete and reorder lays them down anew (`OligerLoader._edit`), as its own `ERASE` does.
+- **Not done:** its disks in a saved project, save states with the interface's RAM. `tests/oliger-test.html`.
 
 ## Larken disk system (LKDOS)
 
@@ -631,6 +633,21 @@ Machine `dgama` (group Didaktik; ROM `roms/dgama89.rom`, MAME CRC `45c29401`; th
 - **Writing:** `SAVE "name.B1"`, `SAVE "name.C1"CODE start,length` and `ERASE "name.B1",` go to the image in memory; **Save → Media** gives the `.img` back. LKDOS formats floppy disks with a program on its system disk, `FORMAT.Bl` for this board; it works here (sectors 1-10 in order, no skew). **Blank LKDOS disk** (Disk tab) is byte for byte what it makes for 40 x 2 and a 6 ms drive.
 - **RAM disk:** 256KB on a board of its own, drive 4: `GOTO 4`, then once `FORMAT "8",` (the number of 32KB chips). J held during a reset selects it. The chips are at `$8000-$FFFF` of the DOCK bank, one at a time; port 7 (`$00-$07` out) has the chip in bits 0-2 and opens it for writing with bit 6. `LarkenRamDisk` gives `Memory.timexDock` chunks like a DCK cartridge's; with a DCK in, the cartridge goes first and there is no RAM disk. The real board has batteries: here the browser's storage keeps the contents (`zxm8_larkenram`, saved half a second after a write; up to 350KB of it, and a full storage only gives a console warning).
 - **Not done:** the NMI button, LKDOS disks in the Explorer, save states with the cartridge's RAM. `tests/larken-test.html`.
+
+## Aerco FD-68 (RP/M)
+
+`core/aerco.js`, `core/aerco-boot.js`, `core/loaders/disk-aerco.js`, after Aerco's schematics and manual (archive.org) and the driver on its RP/M disk. **Settings → Machines → Disk interfaces → Aerco FD-68**; TC2068 only, whose ROM is byte for byte the TS2068's.
+
+- **Ports:** A5 = 0, A12-A10 pick the part. `$ECDF` out is the latch: bits 0-3 drives A-D, 4 data separator, 5 motor (and READY), 6 density (0 = MFM), 7 the first 8KB of the DOCK (0 EPROM, 1 RAM); a reset clears it, reading it sets every bit. `$F0DF`-`$F3DF`: a WD1797.
+- **Memory:** 64KB of RAM are the whole DOCK bank, switched by HSR (`$F4`) as ever. A `.dck` cartridge is refused meanwhile, as the machine would not see it.
+- **WD1797** (`Wd1797` in `core/wd1770.js`): the side is bit 1 of a Type II or III command, status bit 7 is Not Ready, the motor is the board's.
+- **DRQ pulls /NMI.** The schematics leave the line out, but RP/M has no other way to take a byte: `INI / INC B / RETN` at `$0066`, and `INI` made `OUTI` for writing. `drqRose()` is asked after every instruction. Write Track asks for its first byte one byte time after the command: with no delay the NMI comes while FORMAT68 still has the command port in BC.
+- **No EPROM.** No dump of Aerco's 8KB EPROM has been found. `core/aerco-boot.js` is a loader of our own that gives an RP/M disk what its boot code uses: `$355C` (read to the track's end), `$35A5` (a delay), `$3FEB` (side) and the drive table at `$3FE2` (bits 0-1 step rate, 2-3 tracks: 35 / 40 / 76 / 80, 5 motor, 7 double-sided). It also puts the ROM's keyboard variables in L mode; in K mode RP/M gets keywords for letters. No disk, or not an RP/M one: BASIC. A real EPROM would go in as `roms/aerco-fd68.rom` or by **Load ROM**; that is untried.
+- **Disks:** `.img`. **RP/M has 5 sectors of 1024 bytes a track**, DOS 10 of 512; a dump does not say which, the boot sector does. DOS disks may be dumped with the sides one after the other: told by the names at the start of the files' tracks, and saved as they came. The Disk tab lists both kinds. **Blank RP/M disk** is a data disk, as FORMAT68 leaves it.
+- **RP/M keyboard:** the same key twice in a row counts only when it is held a little; its BIOS does that.
+- **Checked with** the RP/M distribution disk (not shipped): `DIR`, `DUMP`, `SAVE`, RPMPIP to drive B, TED, Z8E, FORMAT68 with system tracks and a start from the disk it made.
+- **Not with Oliger or Larken** (the same ports; ticking one unticks the other), and the other disk interfaces are off meanwhile.
+- **Not done:** Aerco's BASIC DOS (needs the EPROM), 256KB, the RS-232 and printer ports, 80-track drives in the loader's table, the disks in the Explorer or in a saved project, save states with the DOCK RAM. `tests/aerco-test.html`.
 
 ## SD cards: DivMMC (esxDOS) and Z-Controller
 

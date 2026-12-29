@@ -111,7 +111,7 @@
             if (!zx) { assert(false, 'app came up'); return; }
             const sp = frame.contentWindow.spectrum;
             const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
-                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled'];
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled', 'aercoEnabled'];
             const was = FLAGS.map(f => sp[f]);
             const stored = localStorage.getItem(KEY);
             const only = (...on) => { for (const f of FLAGS) sp[f] = on.includes(f); sp.updateBetaDiskPagingFlag(); };

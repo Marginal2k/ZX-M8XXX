@@ -644,6 +644,7 @@
                         <button id="btnLoadOligerRom" class="control-btn iface-rom-btn" title="Load JLO SAFE ROM file (jlo-safe265.rom, 8KB: SAFESRC.BIN of safe265.zip)">Load ROM</button>
                         <input type="file" id="romOligerInput" class="file-input" accept=".rom,.bin" style="display:none">
                         <span id="oligerRomName" class="iface-rom-name"></span>
+                        <button id="btnNmiOliger" class="control-btn iface-rom-btn" title="NMI SAVE button: 1-0 save the whole machine under that name (LOAD /&quot;1&quot; ABS brings it back), Q-T save the screen as A-E, C stops the program into BASIC, Enter goes on. SAFE takes the key after its bells" disabled>NMI</button>
                         <span id="oligerStatus" class="iface-status"></span>
                     </div>
                     <div class="iface-row">
@@ -654,6 +655,15 @@
                         <input type="file" id="romLarkenInput" class="file-input" accept=".rom,.bin" style="display:none">
                         <span id="larkenRomName" class="iface-rom-name"></span>
                         <span id="larkenStatus" class="iface-status"></span>
+                    </div>
+                    <div class="iface-row">
+                        <label class="checkbox-label iface-name" title="Aerco FD-68 floppy interface for the Timex Sinclair 2068: a WD1797 on $F0DF-$F3DF, latch $ECDF, 64KB of RAM as the DOCK bank (a cartridge is not seen). TC2068 only; not with Oliger or Larken, and the other disk interfaces are off while it is on. Disks: .img, up to 4 drives. RP/M (CP/M 2.2) system disks start from drive A at a reset. Aerco's own BASIC DOS needs the board's EPROM">
+                            <input type="checkbox" id="chkAerco"> Aerco FD-68 (TC2068)
+                        </label>
+                        <button id="btnLoadAercoRom" class="control-btn iface-rom-btn" title="Load the board's EPROM (aerco-fd68.rom, 8KB), if you have it. Without it a small built-in loader starts RP/M disks">Load ROM</button>
+                        <input type="file" id="romAercoInput" class="file-input" accept=".rom,.bin" style="display:none">
+                        <span id="aercoRomName" class="iface-rom-name"></span>
+                        <span id="aercoStatus" class="iface-status"></span>
                     </div>
                     <div class="iface-row" id="didaktik128Row">
                         <label class="checkbox-label" style="margin-left: 15px;" title="The 48-to-128K upgrade patch that made a D40/D80 usable on a 128K: the paging port decoder requires A5, and the ROM is hardwired to page 1 (48K BASIC). A stock 128K cannot run a Didaktik; some upgrade services fitted this.">

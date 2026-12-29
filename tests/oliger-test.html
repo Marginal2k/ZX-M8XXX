@@ -27,6 +27,7 @@
         import { Wd1770 } from '../core/wd1770.js';
         import { RawDisk, detectRaw512, guessRaw512Geometry } from '../core/loaders/disk-raw512.js';
         import { OligerLoader } from '../core/loaders/disk-oliger.js';
+        import { DidaktikLoader } from '../core/loaders/disk-didaktik.js';
 
         const TEST_VERSION = '0.1.0';
         const logEl = document.getElementById('log');
@@ -292,6 +293,53 @@
                 'sectors a dump does not hold are missing, not zeros');
         }
 
+        // The Explorer's side: what it does to a disk, always on a copy
+        function edits() {
+            section('files added, deleted, moved');
+            const catalogue = (d) => OligerLoader.listFiles(d).map(f => f.name).join();
+            const whole = (d) => {          // one after another from the second cylinder, and the header says so
+                const g = OligerLoader.geometry(d), files = OligerLoader.listFiles(d);
+                let next = 1;
+                for (const f of files) {
+                    if (f.track * g.sides + f.side !== next) return false;
+                    next += f.cylinders;
+                }
+                const at = 0x2620 + files.length * 20;
+                return d[0x606] * g.sides + (d[0x607] ? 1 : 0) === next && (d[0x608] | d[0x609] << 8) === at && d[at - 0x2000] === 0x80 &&
+                    OligerLoader.freeCylinders(d) === (d[0x602] | d[0x603] << 8) - next + 1;
+            };
+            const body = (d, name) => OligerLoader.readFile(d, OligerLoader.listFiles(d).find(f => f.name === name)).join();
+            const one = makeDisk(40, 1), wide = new Uint8Array(409600).fill(0xE5);
+            for (let t = 0; t < 40; t++) wide.set(one.subarray(t * 5120, (t + 1) * 5120), t * 2 * 5120);
+            for (const [what, disk] of [['40 x 2', makeDisk(40, 2)], ['80 x 1', makeDisk(80, 1)], ['one side of two', wide], ['a cut dump', makeDisk(40, 2).slice(0, 4 * 5120)]]) {
+                const was = disk.join(), more = code.slice(0, 5121).reverse();
+                let d = OligerLoader.addFile(disk, { name: 'third', type: 3, data: more, start: 30000, param2: 0x8000 });
+                const added = whole(d) && catalogue(d) === 'prog,bytes,third' && body(d, 'third') === more.join() && body(d, 'bytes') === code.join();
+                const key = (n) => OligerLoader.listFiles(d).find(f => f.name === n).key;
+                d = OligerLoader.swapFiles(d, key('bytes'), key('third'));
+                const swapped = whole(d) && catalogue(d) === 'prog,third,bytes' && body(d, 'third') === more.join() && body(d, 'bytes') === code.join();
+                d = OligerLoader.deleteFile(d, key('prog'));
+                const gone = whole(d) && catalogue(d) === 'third,bytes' && body(d, 'third') === more.join() && body(d, 'bytes') === code.join();
+                assert(added && swapped && gone && disk.join() === was, what + ': add, reorder, delete keep the files whole and in a row',
+                    [added, swapped, gone].join());
+            }
+            let d = makeDisk(40, 2), full = '';
+            const [prog, bytes] = DidaktikLoader.listFiles(d);
+            assert(prog.type === 'P' && prog.startAddr === 10 && bytes.type === 'B' && bytes.startAddr === 0x9000 &&
+                DidaktikLoader.extractFile(d, bytes).join() === code.join(), 'the MDOS editor sees them as its own');
+            d = DidaktikLoader.setStartAddr(DidaktikLoader.setStartAddr(d, bytes.firstSec, 0xC000), prog.firstSec, 0x8000);
+            d = DidaktikLoader.setDiskLabel(DidaktikLoader.renameFile(d, bytes, 'other'), 'SIXTEEN LETTERS!');
+            const [p2, b2] = OligerLoader.listFiles(d);
+            assert(b2.name === 'other' && b2.start === 0xC000 && p2.start === 0x4000 && p2.autostart === null && OligerLoader.diskName(d) === 'SIXTEEN LETTERS!',
+                'name, address, no autostart, label');
+            try { for (let i = 0; i < 9; i++) d = DidaktikLoader.addFile(d, { name: 'big' + i, type: 'B', data: new Uint8Array(65535) }); } catch (e) { full = e.message; }
+            assert(/Disk full/.test(full) && whole(d) && OligerLoader.listFiles(d).length === 7, 'a full disk says so and stays as it was', full);
+            d = OligerLoader.createBlank('', { tracks: 80 });
+            for (const n of ['same', 'same']) d = OligerLoader.addFile(d, { name: n, type: 3, data: new Uint8Array([d.length & 1, OligerLoader.listFiles(d).length]), start: 0, param2: 0 });
+            d = OligerLoader.deleteFile(d, OligerLoader.listFiles(d)[0].key);
+            assert(OligerLoader.listFiles(d).length === 1 && OligerLoader.readFile(d, OligerLoader.listFiles(d)[0])[1] === 1, 'of two files with one name only the chosen goes');
+        }
+
         function screenText(sp) {
             const m = sp.memory, rom = m.rom[0];
             let out = '';
@@ -315,6 +363,7 @@
 
         async function runTests() {
             units();
+            edits();
             const frame = document.getElementById('app');
             frame.src = '../index.html';
             const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
@@ -540,6 +589,103 @@
 
                 sp.cpu.portWrite = pw;
 
+                section('the NMI button');
+                const nmiDisk = async () => { await insert(OligerLoader.createBlank('NMI', { tracks: 80 }), 'nmi.img'); zx.pause(); };
+                const state = () => {
+                    const c = sp.cpu;
+                    return ['a', 'f', 'bc', 'de', 'hl', 'a_', 'f_', 'b_', 'c_', 'd_', 'e_', 'h_', 'l_', 'ix', 'iy', 'sp', 'i', 'im', 'iff1']
+                        .map(k => k + '=' + Number(typeof c[k] === 'undefined' ? NaN : c[k])).join(' ');
+                };
+                const at = 0x9000;
+                // A program that shows a mark and then stands in a loop that changes no register
+                const start = async (im, ei) => {
+                    await boot();
+                    for (let i = 0; i < 257; i++) sp.memory.write(0xB000 + i, 0xB2);
+                    [0xF5, 0xE5, 0x2A, 0x00, 0x91, 0x23, 0x22, 0x00, 0x91, 0xE1, 0xF1, 0xFB, 0xC9].forEach((b, i) => sp.memory.write(0xB2B2 + i, b));
+                    // LD (9102),HL: a sign of life with interrupts off too
+                    [0x22, 0x02, 0x91, 0x32, 0x04, 0x91, 0x18, 0xF8].forEach((b, i) => sp.memory.write(at + i, b));
+                    for (let i = 0; i < 6912; i++) sp.memory.write(0x4000 + i, (i * 11 + (i >> 5)) & 0xFF);
+                    const c = sp.cpu;
+                    Object.assign(c, { a: 0x12, f: 0x28, bc: 0x3456, de: 0x789A, hl: 0xBCDE, ix: 0x1357, sp: 0x8F00, pc: at, halted: false });
+                    if (im === 2) { c.i = 0xB0; c.im = 2; } else { c.i = 0x3F; c.im = 1; }
+                    c.iff1 = c.iff2 = ei;
+                    await zx.runFrames(5);
+                };
+                const lives = async () => {
+                    for (let i = 0; i < 8; i++) sp.memory.write(0x9100 + i, 0);
+                    await zx.runFrames(10);
+                    return sp.cpu.pc >= at && sp.cpu.pc < at + 8 && sp.memory.peek(0x9102) === 0xDE && sp.memory.peek(0x9103) === 0xBC;
+                };
+                // SAFE rings seven bells, a second and a half, before it looks at the keys
+                const button = async () => { sp.triggerOligerNmi(); await zx.runFrames(120); };
+                const away = async () => { for (let i = 0; i < 3000 && sp.oliger.active; i += 25) await zx.runFrames(25); };
+                const screen = () => Array.from({ length: 6912 }, (_, i) => sp.memory.peek(0x4000 + i)).join();
+                sp.oligerEnabled = false; sp.updateBetaDiskPagingFlag();
+                assert(sp.triggerOligerNmi() === false, 'no interface, no button');
+                sp.oligerEnabled = true; sp.updateBetaDiskPagingFlag();
+                sp.reset();
+                sp.triggerOligerNmi();
+                await zx.runFrames(1);
+                assert(sp.oliger.active && sp.oliger.nmiPending, 'pressed while SAFE is in, it waits');
+                sp.reset();
+                assert(!sp.oliger.nmiPending, 'and a reset forgets it');
+                for (const [im, ei] of [[1, true], [1, false], [2, true], [2, false]]) {
+                    const mode = `IM ${im}, ${ei ? 'EI' : 'DI'}`;
+                    await nmiDisk();
+                    await start(im, ei);
+                    const was = state(), pic = screen();
+                    await button();
+                    const held = sp.oliger.active;
+                    await press(['Enter']); await away();
+                    const now = state();
+                    assert(held && now === was && await lives() && names(0) === '' && screen() === pic,
+                        mode + ': NMI, Enter: the program goes on as it was', [held, names(0), sp.cpu.pc.toString(16), was, now].join(' | '));
+                    await button();
+                    await press(['1']); await away();
+                    const f = OligerLoader.listFiles(sp.loadedOligerDisks[0].data)[0];
+                    const after = state();
+                    assert(f && f.name === '1' && f.type === 4 && f.length === 0xC200 && after === was && await lives() && screen() === pic,
+                        mode + ': key 1 saves the machine, and it goes on', [JSON.stringify(f), sp.cpu.pc.toString(16), was, after].join(' | '));
+                    await boot();
+                    await load('1', 'g', 800);
+                    assert(state() === was && await lives() && screen() === pic, mode + ': LOAD /"1" ABS brings it back',
+                        [sp.cpu.pc.toString(16), was, state()].join(' | '));
+                }
+                await nmiDisk();
+                await start(1, true);
+                const shot = screen();
+                await button();
+                await press(['q']); await away();
+                const pic = OligerLoader.listFiles(sp.loadedOligerDisks[0].data)[0];
+                assert(pic && pic.name === 'A' && pic.type === 3 && pic.start === 0x4000 &&
+                    OligerLoader.readFile(sp.loadedOligerDisks[0].data, pic).join() === shot && await lives(),
+                    'Q saves the screen as "A"', JSON.stringify(pic));
+
+                section('SAFE reads what the Explorer wrote');
+                let mine = OligerLoader.createBlank('EDITED');
+                mine = DidaktikLoader.addFile(mine, { name: 'gone', type: 'B', data: code, startAddr: 0x8000 });
+                mine = DidaktikLoader.addFile(mine, { name: 'bytes', type: 'B', data: sent2, startAddr: 0x9000 });
+                const progFile = OligerLoader.listFiles(makeDisk(40, 2))[0], progData = OligerLoader.readFile(makeDisk(40, 2), progFile);
+                mine = DidaktikLoader.addFile(mine, { name: 'prog', type: 'P', data: progData, startAddr: 10, basicLength: progData.length });
+                mine = DidaktikLoader.deleteFile(mine, DidaktikLoader.listFiles(mine)[0]);
+                await insert(mine, 'mine.img');
+                zx.pause();
+                await boot();
+                await cat();
+                const listed = show();
+                await boot();
+                await load('bytes', 'i');
+                const right = sent2.every((b, i) => sp.memory.peek(0x9000 + i) === b);
+                await boot();
+                await load('prog');
+                assert(/EDITED/.test(listed) && !/gone/.test(listed) && right && screenText(sp).includes(TOKEN), 'CAT, LOAD CODE and an autostarting program', listed);
+                await boot();
+                poke(code);
+                said = await save('after', asCode);
+                assert(/0 OK/.test(said) && names(0) === 'bytes,prog,after' && holds(0, 'after', code) && holds(0, 'bytes', sent2), 'and SAFE saves on from there', said + ' ' + names(0));
+                sp.oliger.fdc.ejectDisk(0);
+                sp.loadedOligerDisks[0] = sp.loadedOligerDiskFiles[0] = null;
+
                 section('Settings and the Disk tab');
                 const doc = frame.contentDocument, $ = (id) => doc.getElementById(id);
                 sp.oligerEnabled = false;
@@ -566,11 +712,20 @@
                     'Load Disk puts it in the chosen drive and lists it', list.slice(0, 120));
                 const tabs = $('diskDriveTabs') ? $('diskDriveTabs').textContent : '';
                 assert(/1:/.test(tabs), 'its drive has a tab', tabs);
+                const row = [...$('diskCatalog').querySelectorAll('[title*="Explorer"]')].pop();
+                if (row) row.dispatchEvent(new frame.contentWindow.MouseEvent('dblclick', { bubbles: true }));
+                await until(() => /JLO SAFE/.test($('explorerInfoOutput').textContent), 60, 50);
+                assert(/JLO SAFE/.test($('explorerInfoOutput').textContent) && /ui.img/.test($('explorerFileName').textContent),
+                    'a double click there opens it in the Explorer', String(!!row));
                 $('driveSelectorSelect').selectedIndex = 2;
                 $('btnBlankDisk').click();
                 await until(() => sp.loadedOligerDisks[2], 100, 50);
                 zx.pause();
                 raw(2).writeSector(5, 1, 3, new Uint8Array(512).fill(0x77));
+                assert(!$('btnNmiOliger').disabled, 'the NMI button is on');
+                $('btnNmiOliger').click();
+                assert(sp.oliger.nmiPending, 'and presses');
+                sp.oliger.nmiPending = false;
                 const media = sp.getSaveableMedia().filter(m => m.group === 'Oliger').map(m => [m.label, m.filename, m.modified].join(' '));
                 assert(media.join() === 'Oliger 1 ui.img false,Oliger 2 blank.img true',
                     'Save → Media lists the drives, and marks the one written to', media.join());
@@ -583,11 +738,49 @@
                 }
                 await zx.ready({ machine: '48k' });
                 zx.pause();
-                assert(!sp._oligerOn && $('oligerStatus').textContent === 'TC2068 only' && !/oliger/.test($('diskSystemSelect').value),
+                assert(!sp._oligerOn && $('oligerStatus').textContent === 'TC2068 only' && $('btnNmiOliger').disabled && !/oliger/.test($('diskSystemSelect').value),
                     'on a 48K the row says TC2068 only', $('oligerStatus').textContent);
                 await zx.ready({ machine: 'tc2068' });
                 zx.pause();
                 assert(sp._oligerOn, 'and back on a TC2068 it is on again');
+
+                section('the Explorer');
+                const open = async (name, bytes) => {
+                    const dt = new (frame.contentWindow.DataTransfer)();
+                    dt.items.add(new frame.contentWindow.File([bytes], name));
+                    $('explorerFileName').textContent = '';
+                    $('explorerFileInput').files = dt.files;
+                    $('explorerFileInput').dispatchEvent(new frame.contentWindow.Event('change'));
+                    await until(() => $('explorerFileName').textContent.includes(name) && $('explorerInfoOutput').textContent, 100, 30);
+                    await wait(200);
+                    return $('explorerInfoOutput').textContent.replace(/\s+/g, ' ');
+                };
+                let info = await open('x.img', makeDisk(42, 2));
+                assert(/JLO SAFE/.test(info) && /42T × 2S × 10sec/.test(info) && /TESTDISK/.test(info) && /prog/.test(info) && /bytes/.test(info), 'an .img: geometry, label, files', info.slice(0, 200));
+                info = await open('mgt.img', makeDisk(80, 2));
+                assert(/JLO SAFE/.test(info), '819200 bytes with a SAFE catalogue is not taken for a +D disk', info.slice(0, 80));
+                info = await open('blank.img', new Uint8Array(819200));
+                assert(!/SAFE/.test(info), 'and without one it is', info.slice(0, 80));
+                const left = $('editorPanelLeft') || doc.querySelector('.editor-panel');
+                let savedFile = null;
+                const click = frame.contentWindow.HTMLAnchorElement.prototype.click, mk = frame.contentWindow.URL.createObjectURL;
+                frame.contentWindow.URL.createObjectURL = (b) => { savedFile = b; return mk.call(frame.contentWindow.URL, b); };
+                frame.contentWindow.HTMLAnchorElement.prototype.click = function () { savedFile = [this.download, savedFile]; };
+                try {
+                    await open('x.img', makeDisk(42, 2));
+                    assert(/SAFE/.test(left.textContent) && /TESTDISK/.test(left.textContent) && /K free/.test(left.textContent),
+                        'the editor panel', left.textContent.replace(/\s+/g, ' ').slice(0, 200));
+                    $('btnEditorSave').click();
+                    await until(() => Array.isArray(savedFile), 40, 25);
+                    const out = new Uint8Array(await savedFile[1].arrayBuffer());
+                    assert(savedFile[0] === 'x.img' && out.join() === makeDisk(42, 2).join(), 'Save gives the .img back unchanged', savedFile[0]);
+                    $('editorNewFormat').value = 'safe-80';
+                    $('editorNewFormat').dispatchEvent(new frame.contentWindow.Event('change'));
+                    assert(/795K free/.test(left.textContent) && $('btnEditorSave').textContent === 'Save IMG', 'New: an 80-track disk', left.textContent.replace(/\s+/g, ' ').slice(0, 200) + $('btnEditorSave').textContent);
+                } finally {
+                    frame.contentWindow.HTMLAnchorElement.prototype.click = click;
+                    frame.contentWindow.URL.createObjectURL = mk;
+                }
 
                 section('real disks');
                 const disks = [['oliger', 'JLOBBS', 18], ['2', 'two', 7], ['ProFile+5(O)', 'FRANK\'S UPDATE 1', 9], ['PubDom5', 'Lambert 02 20 19', 53]];
@@ -616,6 +809,11 @@
                     assert(code3 && /0 OK/.test(said) && left.length === rest.length &&
                         rest.every((f, i) => left[i].name === f.name && body(orig, f) === body(now, left[i])),
                         `pdl2.img: ERASE / of "${code3 && code3.name}", the other ${rest.length} files are as they were`, said);
+                    const ours = OligerLoader.deleteFile(orig, code3.key), at2 = 0x620 + 20 * left.length;
+                    assert(ours.subarray(0x600, at2 + 1).join() === now.subarray(0x600, at2 + 1).join() && left.every(f => body(ours, f) === body(now, f)),
+                        'deleted in the Explorer, the catalogue is the same byte for byte',
+                        Array.from({ length: at2 - 0x5FF }, (_, i) => 0x600 + i).filter(a => ours[a] !== now[a])
+                            .map(a => a.toString(16) + ':' + ours[a].toString(16) + '/' + now[a].toString(16)).join(' ') + ' bodies ' + left.map(f => +(body(ours, f) === body(now, f))).join(''));
                 } else skip('headless/oliger/disk/pdl2.img not present');
                 const s1 = await fetch('../headless/oliger/disk/1.img');
                 if (s1.ok) {

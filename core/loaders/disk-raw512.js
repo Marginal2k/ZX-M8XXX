@@ -14,6 +14,7 @@
 
 import { OligerLoader } from './disk-oliger.js';
 import { LarkenLoader } from './disk-larken.js';
+import { AercoLoader } from './disk-aerco.js';
 
 export const RAW512_TRACK = 10 * 512;
 const MAX_TRACKS = 84;                      // as far as an 80-track drive's head goes
@@ -21,6 +22,7 @@ const MAX_TRACKS = 84;                      // as far as an 80-track drive's hea
 export const RAW512_SYSTEMS = [
     { id: 'oliger', name: 'Oliger (JLO SAFE)', detect: (data) => OligerLoader.geometry(data) },
     { id: 'larken', name: 'Larken (LKDOS)', detect: (data) => LarkenLoader.geometry(data) },
+    { id: 'aerco', name: 'Aerco FD-68', detect: (data) => AercoLoader.geometry(data) },
 ];
 
 /** The system whose catalogue is on the disk: { id, name, geometry }, or null */
@@ -31,6 +33,9 @@ export function detectRaw512(data) {
     }
     return null;
 }
+
+/** An .img the Explorer opens as a disk: a +D's by its size, or a JLO SAFE one. Not LKDOS or Aerco yet */
+export const isDiskImg = (data) => data.length === 819200 || data.length === 409600 || (detectRaw512(data) || {}).id === 'oliger';
 
 /**
  * Tracks and sides from the size alone, for a disk with no catalogue to ask:
@@ -45,13 +50,13 @@ export function guessRaw512Geometry(size) {
 
 /** A sector dump, track by track, both sides of a track in turn (Wd1770's disk) */
 export class RawDisk {
-    constructor(data, { tracks, sides, step = sides, firstSector = 1, skew = 0 }) {
+    constructor(data, { tracks, sides, step = sides, firstSector = 1, skew = 0, sectorsPerTrack = 10, bytesPerSector = 512 }) {
         this.data = data;
         this.tracks = tracks;
         this.sides = sides;
         this.step = step;           // 5K tracks in the dump per cylinder; 2 on one side: the other is there, empty
-        this.sectorsPerTrack = 10;
-        this.bytesPerSector = 512;
+        this.sectorsPerTrack = sectorsPerTrack;
+        this.bytesPerSector = bytesPerSector;
         this.firstSector = firstSector;
         this.skew = skew;           // places each track's sector 1 is behind the last one's
         this.writeProtected = false;
@@ -80,11 +85,20 @@ export class RawDisk {
     /**
      * A track laid down anew, `sectors` as parseTrackStream() gives them. The
      * dump grows with it, by tracks or by the second side; what it cannot hold
-     * (another size or number of sectors) reads as not there.
+     * (another size or number of sectors) reads as not there. Sectors of
+     * another size that fill the track exactly are the whole disk's from then
+     * on: a FORMAT does every track (RP/M's 5 x 1024 on a 10 x 512 disk).
      */
     formatTrack(track, side, sectors) {
         if (track >= MAX_TRACKS) return;
         const trackBytes = this.sectorsPerTrack * this.bytesPerSector;
+        const size0 = sectors.length ? sectors[0].data.length : 0;
+        if (size0 !== this.bytesPerSector && size0 * sectors.length === trackBytes &&
+            sectors.every(s => s.data.length === size0)) {
+            this.sectorsPerTrack = sectors.length;
+            this.bytesPerSector = size0;
+            this._missing.clear();
+        }
         if (side >= this.step) this._addSecondSide(trackBytes);
         this.sides = Math.max(this.sides, side + 1);
         this.tracks = Math.max(this.tracks, track + 1);

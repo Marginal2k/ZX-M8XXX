@@ -71,7 +71,7 @@
             if (!zx) { assert(false, 'app came up'); return; }
             const sp = frame.contentWindow.spectrum;
             const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
-                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled'];
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled', 'aercoEnabled'];
             const was = FLAGS.map(f => sp[f]);
             const only = (...on) => { for (const f of FLAGS) sp[f] = on.includes(f); sp.updateBetaDiskPagingFlag(); };
             const insert = async (bytes, name, drive = 0) => { await sp.loadFile(new File([bytes], name), drive); zx.pause(); };

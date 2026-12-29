@@ -476,7 +476,7 @@ One assert is there because esxDOS hung on it: it lets go of chip select between
 
 Writing has units of its own: several sectors in one command, a first byte that never comes (nothing written), bytes that stop coming (zeros), Write Track with 9, 10 and other-sized sectors, and a dump that grows.
 
-With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT /`, `LOAD /"prog"`, and 6000 bytes of `CODE` compared one by one, on a 42 x 2 and an 80 x 1 disk. It counts SAFE's read commands against its Force Interrupts: **SAFE retries quietly**, so a timing fault shows there and nowhere on the screen (a sector end one byte too early did). `SAVE /`, `ERASE /`, `MOVE /` (a file, and a whole disk) and `FORMAT /` are checked on the image's bytes, the saved `.img` is loaded again, and SAFE's own blank disk is compared with the Blank button's. Everything is written to copies in memory. Real disks from `headless/oliger/disk/` are skipped when absent.
+With `roms/jlo-safe265.rom` and the TC2068 ROM it runs SAFE itself: start, `CAT /`, `LOAD /"prog"`, and 6000 bytes of `CODE` compared one by one, on a 42 x 2 and an 80 x 1 disk. It counts SAFE's read commands against its Force Interrupts: **SAFE retries quietly**, so a timing fault shows there and nowhere on the screen (a sector end one byte too early did). `SAVE /`, `ERASE /`, `MOVE /` (a file, and a whole disk) and `FORMAT /` are checked on the image's bytes, the saved `.img` is loaded again, and SAFE's own blank disk is compared with the Blank button's. The NMI button is pressed on a running program in IM 1 and IM 2, interrupts on and off: Enter, key 1 and `LOAD /"1" ABS` must each bring back every register and the screen. The Explorer's edits are checked for files whole and in a row, one delete is compared byte for byte with SAFE's own `ERASE`, and SAFE reads and goes on writing an edited disk. Everything is written to copies in memory. Real disks from `headless/oliger/disk/` are skipped when absent.
 
 ## `tests/larken-test.html`
 
@@ -491,6 +491,12 @@ With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`,
 ## `tests/larken-format-test.html`
 
 **Larken's own FORMAT program**, typed at like a user would, on 40 x 2 and 40 x 1. What it leaves is compared with `LarkenLoader.createBlank` byte for byte. Needs `headless/larken/disk/Empty.img`, else skipped. On its own because it is slow. The three share `tests/larken-util.js`.
+
+## `tests/aerco-test.html`
+
+**The Aerco FD-68.** The units need no files: our loader's bytes against its source assembled on the spot, `Wd1797` (side by command bit, Not Ready, one DRQ edge a byte, 1024-byte sectors), the board's decoding and latch, and both kinds of disk made in the suite.
+
+With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B.
 
 ## `tests/kempdisc-test.html`
 
