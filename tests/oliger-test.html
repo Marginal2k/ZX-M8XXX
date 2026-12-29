@@ -617,14 +617,14 @@
                     return sp.cpu.pc >= at && sp.cpu.pc < at + 8 && sp.memory.peek(0x9102) === 0xDE && sp.memory.peek(0x9103) === 0xBC;
                 };
                 // SAFE rings seven bells, a second and a half, before it looks at the keys
-                const button = async () => { sp.triggerOligerNmi(); await zx.runFrames(120); };
+                const button = async () => { sp.triggerTsDiskNmi(); await zx.runFrames(120); };
                 const away = async () => { for (let i = 0; i < 3000 && sp.oliger.active; i += 25) await zx.runFrames(25); };
                 const screen = () => Array.from({ length: 6912 }, (_, i) => sp.memory.peek(0x4000 + i)).join();
                 sp.oligerEnabled = false; sp.updateBetaDiskPagingFlag();
-                assert(sp.triggerOligerNmi() === false, 'no interface, no button');
+                assert(sp.triggerTsDiskNmi() === false, 'no interface, no button');
                 sp.oligerEnabled = true; sp.updateBetaDiskPagingFlag();
                 sp.reset();
-                sp.triggerOligerNmi();
+                sp.triggerTsDiskNmi();
                 await zx.runFrames(1);
                 assert(sp.oliger.active && sp.oliger.nmiPending, 'pressed while SAFE is in, it waits');
                 sp.reset();

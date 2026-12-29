@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Larken Explorer Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>Larken Explorer Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // LKDOS disks in the Explorer: LarkenLoader's editing through DidaktikLoader,
+        // as the editor calls it, and LKDOS itself reading what that leaves.
+        import { LarkenLoader } from '../core/loaders/disk-larken.js';
+        import { DidaktikLoader } from '../core/loaders/disk-didaktik.js';
+        import { isDiskImg } from '../core/loaders/disk-raw512.js';
+        import { lkdosKeys, screenText } from './larken-util.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+        const BLOCK = 5120, TOKEN = 'LARKENOK';
+        const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+        const bytes = (n, k) => new Uint8Array(n).map((_, i) => (i * k + (i >> 8)) & 0xFF);
+        const text = [0xF5, 0x22, ...[...TOKEN].map(c => c.charCodeAt(0)), 0x22, 0x0D];          // PRINT "..."
+        const basic = Uint8Array.from([0, 10, text.length, 0, ...text]);
+        const names = (d) => LarkenLoader.explorerFiles(d).map(f => f.name).join();
+        const file = (d, name) => LarkenLoader.explorerFiles(d).find(f => f.name === name);
+        const read = (d, name) => LarkenLoader.readFile(d, file(d, name).firstSec);
+        const refusal = (fn) => { try { fn(); return ''; } catch (e) { return e.message; } };
+        const add = (d, name, type, data, startAddr, basicLength) => DidaktikLoader.addFile(d, { name, type, data, startAddr, basicLength });
+        /** A disk with three files; with `single`, one side, whose blocks are the even ones */
+        const makeDisk = (tracks = 40, sides = 2) => {
+            let d = LarkenLoader.createBlank('TESTDISK', { tracks, sides });
+            d = add(d, 'prog', 'P', basic, 10, basic.length);
+            d = add(d, 'bytes', 'B', bytes(6000, 7), 0x9000);
+            return add(d, 'last.C5', 'B', bytes(100, 3), 0x8000);
+        };
+
+        function units() {
+            section('editing an LKDOS disk');
+            const blank = LarkenLoader.createBlank('MINE');
+            assert(isDiskImg(blank) && DidaktikLoader.getDiskInfo(blank).lkdos && !isDiskImg(new Uint8Array(204800)) &&
+                !DidaktikLoader.getDiskInfo(new Uint8Array(409600)).lkdos, 'known by its catalogue; a blank +D disk of that size is not one');
+            for (const [tracks, sides, blocks] of [[40, 2, '1|2,3|4'], [80, 1, '2|4,6|8']]) {
+                const d = makeDisk(tracks, sides), files = LarkenLoader.explorerFiles(d);
+                assert(files.map(f => [f.name, f.type, f.length, f.startAddr].join(' ')).join('; ') === `prog.B1 P 16 10; bytes.C1 B 6000 ${0x9000}; last.C5 B 100 ${0x8000}` &&
+                    files.map(f => f.blocks.join()).join('|') === blocks, `${tracks} x ${sides}: added, with an extension where there was none`, JSON.stringify(files.map(f => [f.name, f.blocks])));
+                assert(same(read(d, 'prog.B1'), basic) && same(read(d, 'bytes.C1'), bytes(6000, 7)) && same(read(d, 'last.C5'), bytes(100, 3)), 'and read back');
+                assert(LarkenLoader.freeBytes(d) === (tracks * sides - 5) * BLOCK, 'what is left', String(LarkenLoader.freeBytes(d) / BLOCK));
+            }
+            let d = makeDisk();
+            const before = d.slice();
+            assert(names(add(d, 'bytes', 'B', basic, 0)).endsWith('bytes.C2') && names(add(d, 'a.long.name', 'P', basic, 0)).endsWith(',a.B1') &&
+                names(add(d, 'verylongname', 'B', basic, 0)).endsWith(',verylo.C1'), 'a name that is taken gets the next number, a long one is cut');
+            assert(/on the disk already/.test(refusal(() => add(d, 'bytes.C1', 'B', basic, 0))) && /no length/.test(refusal(() => add(d, 'x', 'B', new Uint8Array(0), 0))) &&
+                /65535/.test(refusal(() => add(d, 'x', 'B', new Uint8Array(65536), 0))), 'refused: a full name that is there, an empty file, one too long');
+            const e = DidaktikLoader.deleteFile(d, file(d, 'bytes.C1'));
+            assert(names(e) === 'prog.B1,last.C5' && LarkenLoader.freeBytes(e) === LarkenLoader.freeBytes(d) + 2 * BLOCK && same(read(e, 'last.C5'), bytes(100, 3)), 'deleted: its blocks are free');
+            const again = add(e, 'new', 'B', bytes(12000, 5), 0x7000);
+            assert(names(again) === 'prog.B1,new.C1,last.C5' && file(again, 'new.C1').blocks.join() === '2,3,5' && same(read(again, 'new.C1'), bytes(12000, 5)),
+                'the next file takes its place and the first free blocks', names(again) + ' ' + file(again, 'new.C1').blocks);
+            let r = DidaktikLoader.renameFile(d, file(d, 'bytes.C1'), 'data');
+            const heads = file(r, 'data.C1').blocks.map(b => String.fromCharCode(...r.subarray(b * BLOCK + 2, b * BLOCK + 12))).join('|');
+            assert(names(r) === 'prog.B1,data.C1,last.C5' && heads === 'data.C1   |data.C1   ', 'renamed in the catalogue and in every block; without an extension it keeps its own', heads);
+            assert(/already/.test(refusal(() => DidaktikLoader.renameFile(d, file(d, 'bytes.C1'), 'last.C5'))) && /9 characters/.test(refusal(() => DidaktikLoader.renameFile(d, file(d, 'bytes.C1'), 'muchtoolong'))),
+                'not to a name that is there, nor one too long');
+            r = DidaktikLoader.setStartAddr(d, 'bytes.C1', 0xA000);
+            const at = file(r, 'bytes.C1').blocks.map(b => r[b * BLOCK + 12] | r[b * BLOCK + 13] << 8);
+            r = DidaktikLoader.setStartAddr(r, 'prog.B1', 0x8000);
+            assert(at.join() === [0xA000, 0xA000 + 5090].join() && file(r, 'prog.B1').startAddr === 0x8000 && file(DidaktikLoader.setStartAddr(r, 'prog.B1', 0), 'prog.B1').startAddr === 0,
+                'a new address goes into every block; LINE, and none', at.join());
+            r = DidaktikLoader.swapDirEntries(d, 'prog.B1', 'last.C5');
+            assert(names(r) === 'last.C5,bytes.C1,prog.B1' && same(read(r, 'prog.B1'), basic), 'two files change places');
+            const LONG = 'A NAME LONGER THAN CAT PUTS ON ITS FIRST LINE';
+            const wide = LarkenLoader.createBlank(LONG), named = DidaktikLoader.setDiskLabel(wide, 'SHORT');
+            assert(DidaktikLoader.getDiskInfo(DidaktikLoader.setDiskLabel(d, 'OTHER')).diskLabel === 'OTHER' && LarkenLoader.diskName(DidaktikLoader.setDiskLabel(d, 'OTHER')) === 'OTHER' &&
+                LarkenLoader.diskName(named) === 'SHORT'.padEnd(20) + LONG.slice(20), 'the label; of a long text only the first line', LarkenLoader.diskName(named));
+            // an array: its letter lies where a program has its line
+            const array = { name: 'a.A$', type: 'C', data: bytes(50, 9), startAddr: 0, lkdos: file(d, 'last.C5').lkdos.slice() };
+            array.lkdos[17] = 0xC1;
+            r = DidaktikLoader.addFile(d, array);
+            assert(file(r, 'a.A$').type === 'C' && file(r, 'a.A$').lkdos[17] === 0xC1 && same(read(r, 'a.A$'), bytes(50, 9)), 'an array off another LKDOS disk keeps its name and letter');
+            let full = LarkenLoader.createBlank('', { tracks: 40, sides: 1 }), n = 0;
+            const why = refusal(() => { for (; n < 200; n++) full = add(full, `f${n}`, 'B', bytes(5090, n), 0); });
+            assert(n === 39 && /Disk full/.test(why) && LarkenLoader.freeBytes(full) === 0 && same(read(full, 'f38.C1'), bytes(5090, 38)), '39 blocks on a disk of one side, no more', n + ' ' + why);
+            const cut = add(makeDisk().slice(0, 7 * BLOCK), 'far', 'B', bytes(20000, 11), 0);
+            assert(cut.length === 9 * BLOCK && same(read(cut, 'far.C1'), bytes(20000, 11)), 'a dump that stops short grows with the file', String(cut.length / BLOCK));
+            assert(same(d, before), 'the image it was given is never changed');
+        }
+
+        async function runTests() {
+            units();
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            const win = frame.contentWindow, doc = frame.contentDocument, $ = (id) => doc.getElementById(id);
+            const sp = win.spectrum;
+            const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled', 'aercoEnabled'];
+            const was = FLAGS.map(f => sp[f]);
+            const only = (...on) => { for (const f of FLAGS) sp[f] = on.includes(f); sp.updateBetaDiskPagingFlag(); };
+            const insert = async (bytes, name, drive = 0) => { await sp.loadFile(new File([bytes], name), drive); zx.pause(); };
+            const get = async (path) => { const r = await fetch('../' + path); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; };
+            const { type, press, extended, enter, boot, dos, cat, load, shown } = lkdosKeys(zx, sp);
+            const disk = () => sp.larken.fdc.drives[0].disk.data;
+            try {
+                section('LKDOS reads what the Explorer wrote');
+                let up = true;
+                try { await zx.ready({ machine: 'tc2068' }); } catch (e) { up = false; }
+                const rom = await get('roms/larken-l3.rom');
+                if (up && sp.machineType === 'tc2068' && rom) {
+                    zx.pause();
+                    sp.larken.loadRom(rom);
+                    only('larkenEnabled');
+                    const holds = (at, b) => b.every((v, i) => sp.memory.peek(at + i) === v);
+                    const ok = () => /0 OK/.test(screenText(sp));
+                    for (const [tracks, sides] of [[40, 2], [80, 1]]) {
+                        let d = makeDisk(tracks, sides);
+                        d = add(d, 'gone', 'B', bytes(9000, 2), 0x7000);
+                        d = DidaktikLoader.deleteFile(d, file(d, 'last.C5'));
+                        d = DidaktikLoader.renameFile(d, file(d, 'bytes.C1'), 'data');
+                        d = DidaktikLoader.setStartAddr(d, 'data.C1', 0xA000);
+                        await insert(d, 'mine.img');
+                        await boot(); await cat();
+                        const t = screenText(sp);
+                        assert(/TESTDISK/.test(t) && /prog.B1 +001 data.C1 +002/.test(t) && /gone.C1 +002/.test(t) && !/last/.test(t), `${tracks} x ${sides}: CAT`, shown());
+                        await boot(); await load('data.C1', true);
+                        assert(ok() && holds(0xA000, bytes(6000, 7)), 'LOAD "data.C1"CODE, to its new address', shown());
+                        await boot(); await load('prog.B1');
+                        assert(screenText(sp).includes(TOKEN), 'the program runs from its LINE', shown());
+                    }
+
+                    // the same file by LKDOS and by the Explorer
+                    await insert(makeDisk(), 'both.img');
+                    const start = disk().slice();
+                    await boot();
+                    bytes(6000, 13).forEach((v, i) => sp.memory.write(0xB000 + i, v));
+                    await dos(); await type('s"mine.C1"'); await extended(['i']); await type('45056,6000'); await enter(700);
+                    const theirs = disk().slice(), ours = add(start, 'mine.C1', 'B', bytes(6000, 13), 0xB000);
+                    // LKDOS leaves in the header's bytes 16-21 of CODE whatever was there before, and after the data too
+                    const f = file(ours, 'mine.C1'), skip2 = new Set();
+                    f.blocks.forEach((b, i) => { for (let k = 16; k < 22; k++) skip2.add(b * BLOCK + k); for (let k = 24 + (i ? 910 : 5090); k < BLOCK; k++) skip2.add(b * BLOCK + k); });
+                    const wrong = [...ours.keys()].filter(i => ours[i] !== theirs[i] && !skip2.has(i));
+                    assert(ours.length === theirs.length && !wrong.length, 'SAVE of LKDOS and the Explorer\'s add leave the same disk', wrong.slice(0, 12).map(i => i + ':' + ours[i] + '/' + theirs[i]).join(' ') + shown());
+                    await boot();
+                    await dos(); await extended(['SYM', '7']); await type('"bytes.C1",'); await enter(500);
+                    const erased = disk().slice(), mine = DidaktikLoader.deleteFile(theirs, file(theirs, 'bytes.C1'));
+                    const map = (d) => d.subarray(24, 188).join(), cata = (d) => LarkenLoader.explorerFiles(d).map(x => x.place + x.name + x.blocks).join();
+                    assert(map(erased) === map(mine) && cata(erased) === cata(mine), 'ERASE and the Explorer\'s delete free the same blocks and the same place', cata(erased) + ' ' + shown());
+                    await insert(mine, 'on.img');
+                    await boot();
+                    bytes(6000, 17).forEach((v, i) => sp.memory.write(0xB000 + i, v));
+                    await dos(); await type('s"after.C1"'); await extended(['i']); await type('45056,6000'); await enter(700);
+                    assert(ok() && names(disk()) === 'prog.B1,after.C1,last.C5,mine.C1' && same(read(disk(), 'after.C1'), bytes(6000, 17)) && same(read(disk(), 'mine.C1'), bytes(6000, 13)),
+                        'and LKDOS saves on, into the place that was freed', names(disk()) + ' ' + shown());
+                } else skip('the TC2068 ROM or roms/larken-l3.rom is not present');
+
+                section('the Explorer');
+                const info = () => $('explorerInfoOutput').textContent.replace(/\s+/g, ' ');
+                const open = async (name, data) => {
+                    const dt = new win.DataTransfer();
+                    dt.items.add(new win.File([data], name));
+                    $('explorerFileName').textContent = '';
+                    $('explorerFileInput').files = dt.files;
+                    $('explorerFileInput').dispatchEvent(new win.Event('change'));
+                    await until(() => $('explorerFileName').textContent.includes(name) && $('explorerInfoOutput').textContent, 100, 30);
+                    await wait(200);
+                    return info();
+                };
+                let t = await open('x.img', makeDisk());
+                assert(/LKDOS/.test(t) && /40T × 2S × 10sec/.test(t) && /TESTDISK/.test(t) && /prog.B1/.test(t) && /bytes.C1/.test(t), 'an .img of 409600 bytes: LKDOS, not a +D; geometry, label, files', t.slice(0, 200));
+                t = await open('one.img', LarkenLoader.createBlank('ONESIDE', { sides: 1 }));
+                assert(/LKDOS/.test(t) && /40T × 1S/.test(t), 'one of one side, 204800 bytes', t.slice(0, 100));
+                t = await open('blank.img', new Uint8Array(409600));
+                assert(!/LKDOS/.test(t), 'and a +D\'s is still a +D\'s', t.slice(0, 80));
+                const left = $('editorPanelLeft') || doc.querySelector('.editor-panel');
+                const panel = () => left.textContent.replace(/\s+/g, ' ');
+                let saved = null;
+                const click = win.HTMLAnchorElement.prototype.click, mk = win.URL.createObjectURL;
+                win.URL.createObjectURL = (b) => { saved = b; return mk.call(win.URL, b); };
+                win.HTMLAnchorElement.prototype.click = function () { saved = [this.download, saved]; };
+                const press1 = async (id) => { saved = null; $(id).click(); await until(() => Array.isArray(saved), 40, 25); return [saved[0], new Uint8Array(await saved[1].arrayBuffer())]; };
+                try {
+                    await open('x.img', makeDisk());
+                    assert(/LKDOS/.test(panel()) && /TESTDISK/.test(panel()) && /375K free/.test(panel()) && /LINE 10/.test(panel()), 'the editor panel', panel().slice(0, 240));
+                    let [name, out] = await press1('btnEditorSave');
+                    assert(name === 'x.img' && same(out, makeDisk()) && $('btnEditorSave').textContent === 'Save IMG', 'Save gives the .img back unchanged', name);
+                    $('editorNewFormat').value = 'lkdos-80';
+                    $('editorNewFormat').dispatchEvent(new win.Event('change'));
+                    assert(/LKDOS/.test(panel()) && /795K free/.test(panel()), 'New: an 80-track disk', panel().slice(0, 200));
+                } finally {
+                    win.HTMLAnchorElement.prototype.click = click;
+                    win.URL.createObjectURL = mk;
+                }
+
+                section('real disks');
+                for (const [name, count] of [['LARKEN1', 6], ['Empty', 3], ['LK_DOS', 27]]) {
+                    const d = await get(`headless/larken/disk/${name}.img`);
+                    if (!d) { skip(`headless/larken/disk/${name}.img not present`); continue; }
+                    const files = LarkenLoader.explorerFiles(d);
+                    const whole = files.every(f => LarkenLoader.readFile(d, f.firstSec).length === f.length);
+                    // moved to a new disk and back out, all is as it was
+                    let copy = LarkenLoader.createBlank('COPY');
+                    for (const f of files) if (f.length) copy = DidaktikLoader.addFile(copy, { ...f, data: LarkenLoader.readFile(d, f.firstSec) });
+                    const equal = LarkenLoader.explorerFiles(copy).every(c => { const f = file(d, c.name); return f.type === c.type && f.startAddr === c.startAddr && f.basicLength === c.basicLength && same(read(copy, c.name), read(d, c.name)); });
+                    assert(files.length === count && whole && equal, `${name}.img: ${count} files, read whole, and copied to another disk`, `${files.length} ${whole} ${equal}`);
+                    const shownInfo = await open(name + '.img', d);
+                    assert(/LKDOS/.test(shownInfo) && files.every(f => shownInfo.includes(f.name)), 'and in the Explorer', shownInfo.slice(0, 120));
+                }
+            } finally {
+                FLAGS.forEach((f, i) => { sp[f] = was[i]; });
+                sp.updateBetaDiskPagingFlag();
+            }
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>

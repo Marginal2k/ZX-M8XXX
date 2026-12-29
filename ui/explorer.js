@@ -15,8 +15,7 @@ import {
 import { TRDLoader, SCLLoader, MGTLoader, MDRLoader, OPDLoader, DidaktikLoader, UDILoader, sclChecksum } from '../core/loaders.js';
 import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
-import { detectRaw512, isDiskImg } from '../core/loaders/disk-raw512.js';
-import { AercoLoader } from '../core/loaders/disk-aerco.js';
+import { detectRaw512, explorerLoader, isDiskImg } from '../core/loaders/disk-raw512.js';
 import { BASIC_TOKENS, decodeBasicProgram } from '../core/basic-tokens.js';
 import { parseSamTapeHeader } from '../core/sam/sam-tape.js';
 import { proDosImage, listProDosFiles, proDosUsage } from '../core/sam/prodos-fs.js';
@@ -1765,7 +1764,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
 
     // MGT disk image parser
     function explorerParseMGT(data) {
-        if (AercoLoader.isExplorerDisk(data)) return explorerParseDidaktik(data);     // the same size
+        if (explorerLoader(data)) return explorerParseDidaktik(data);     // Aerco, LKDOS: the same size
         const files = MGTLoader.listFiles(data);
         const info = MGTLoader.getDiskInfo(data);
 
@@ -3610,7 +3609,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
 
         const snapModified = isSnapshot && panel.snapshotDirty && panel.snapshotDirty.size > 0;
         // An HC raw .img is edited as a DSK but saved back as .img
-        const saveAs = (isDsk && panel.parsedFile && panel.parsedFile.hcRaw) || isSafePanel(panel) || isAercoPanel(panel) ? 'img' : t;
+        const saveAs = (isDsk && panel.parsedFile && panel.parsedFile.hcRaw) || isSafePanel(panel) || isAercoPanel(panel) || isLkdosPanel(panel) ? 'img' : t;
         btnEditorSave.textContent = t ? `Save ${saveAs.toUpperCase()}${snapModified ? ' *' : ''}` : 'Save';
         btnEditorSave.disabled = !t || (isSnapshot && !snapModified);
 
@@ -3682,12 +3681,15 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
     }
 
     const isAercoPanel = (panel) => !!(panel.fileType === 'didaktik' && panel.parsedFile && panel.parsedFile.aerco);
+    const isLkdosPanel = (panel) => !!(panel.fileType === 'didaktik' && panel.parsedFile && panel.parsedFile.info && panel.parsedFile.info.lkdos);
+    // A file extracted from an LKDOS disk goes back under its own name: "prog.B1", "bytes.C1"
+    const lkdosType = (name) => (name.match(/^.{1,6}\.([BC])[^.]$/) || [])[1];
     const isSafePanel = (panel) => !!(panel.fileType === 'didaktik' && panel.parsedFile && panel.parsedFile.info && panel.parsedFile.info.safe);
 
     function updatePanelHeader(panel) {
         // a K-DOS disk is edited as 'didaktik' (see disk-didaktik.js) but is a KDI
         const kdi = panel.fileType === 'didaktik' && /\.(kdi|dsk)$/i.test(panel.fileName || '');
-        panel.dom.formatSpan.textContent = kdi ? 'KDI' : isSafePanel(panel) ? 'SAFE'
+        panel.dom.formatSpan.textContent = kdi ? 'KDI' : isSafePanel(panel) ? 'SAFE' : isLkdosPanel(panel) ? 'LKDOS'
             : isAercoPanel(panel) ? (panel.parsedFile.info.rpm ? 'RP/M' : 'AERCO') : panel.fileType ? panel.fileType.toUpperCase() : '';
         panel.dom.nameSpan.textContent = panel.fileName || 'Empty';
     }
@@ -3768,7 +3770,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
     function editorRenderLabelBar(panel) {
         const bar = panel.dom && panel.dom.labelBar;
         if (!bar) return;
-        const maxLen = isSafePanel(panel) ? 16 : EDITOR_LABEL_MAX[panel.fileType] || 0;
+        const maxLen = isSafePanel(panel) ? 16 : isLkdosPanel(panel) ? 20 : EDITOR_LABEL_MAX[panel.fileType] || 0;
         if (!maxLen) { bar.innerHTML = ''; return; }
         const lbl = (panel.diskLabel || '').replace(/\s+$/, '');
         if (panel.expandedBlock === -2) {
@@ -4589,8 +4591,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             panel.parsedFile = parsed || { type: panel.fileType, files: [], size: data.length };
             updatePanelHeader(panel);
             diskEditorRenderFileList(panel);
-        } else if ((ext === 'img' || ext === 'mgt') && AercoLoader.isExplorerDisk(panel.rawData)) {
-            // Aerco FD-68 (its DOS, RP/M): the MDOS editor, by way of DidaktikLoader
+        } else if ((ext === 'img' || ext === 'mgt') && explorerLoader(panel.rawData)) {
+            // Aerco FD-68 (its DOS, RP/M), LKDOS: the MDOS editor, by way of DidaktikLoader
             panel.fileType = 'didaktik';
             panel.parsedFile = parsed || explorerParseDidaktik(panel.rawData);
             didaktikEditorExtractFiles(panel);
@@ -4822,7 +4824,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 result.push({
                     name: f.name.replace(/\s+$/, ''),
                     // Aerco's own extensions mean nothing to the other formats
-                    ext: aerco ? (isBASIC ? 'B' : 'C') : f.ext,
+                    ext: aerco || f.lkdos ? (isBASIC ? 'B' : 'C') : f.ext,
+                    lkdos: f.lkdos,
                     cpmName: aerco && panel.parsedFile.info.rpm ? f.name : undefined,
                     safeType: isSafePanel(panel) ? f.type : undefined,
                     type: isBASIC ? 0 : 3,
@@ -4952,13 +4955,13 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                             offset += f.sectors * 256;
                         }
                     }
-                } else if (imgType(entryData, entryExt) === 'safe' || (entryExt === 'img' && AercoLoader.isExplorerDisk(entryData))) {
-                    const { aerco, rpm } = DidaktikLoader.getDiskInfo(entryData);
+                } else if (imgType(entryData, entryExt) === 'safe' || (entryExt === 'img' && explorerLoader(entryData))) {
+                    const { safe, rpm } = DidaktikLoader.getDiskInfo(entryData);
                     for (const f of DidaktikLoader.listFiles(entryData)) {
                         const isBASIC = f.type === 'P';
                         result.push({
-                            name: f.name, ext: aerco ? (isBASIC ? 'B' : 'C') : f.ext, cpmName: rpm ? f.name : undefined,
-                            safeType: aerco ? undefined : f.type, type: isBASIC ? 0 : 3,
+                            name: f.name, ext: safe ? f.ext : isBASIC ? 'B' : 'C', cpmName: rpm ? f.name : undefined,
+                            safeType: safe ? f.type : undefined, lkdos: f.lkdos, type: isBASIC ? 0 : 3,
                             addr: isBASIC ? 0 : f.startAddr,
                             autostart: isBASIC && f.startAddr < 0x8000 ? f.startAddr : null,
                             varsOffset: isBASIC ? f.basicLength : undefined,
@@ -5184,6 +5187,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                         ? (file.cpmName || file.name || 'untitled') : (file.name || 'untitled').substring(0, 10),
                     // arrays and machine states stay what they are between SAFE disks
                     type: isBasic ? 'P' : (isSafePanel(panel) && file.safeType) || 'B',
+                    lkdos: file.lkdos,          // and any file between LKDOS disks
                     data: file.rawData,
                     declaredLength: file.declaredLength,
                     startAddr: isBasic
@@ -5508,7 +5512,7 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
             case 'd80': diskEditorNewDidaktik(panel, 'd80'); break;
             case 'kdi': diskEditorNewDidaktik(panel, 'kdi'); break;
             case 'kdi-ss': diskEditorNewDidaktik(panel, 'kdi-ss'); break;
-            case 'safe': case 'safe-80': diskEditorNewDidaktik(panel, fmt); break;
+            case 'safe': case 'safe-80': case 'lkdos': case 'lkdos-80': diskEditorNewDidaktik(panel, fmt); break;
             case 'rpm': diskEditorNewDidaktik(panel, 'rpm'); break;
             case 'zip': zipEditorNewZip(panel); break;
             default:
@@ -5565,7 +5569,8 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
         }
         if (panel.fileType === 'didaktik') {
             const rpm = panel.parsedFile && panel.parsedFile.aerco && panel.parsedFile.info.rpm;
-            try { didaktikEditorAddFile(panel, data, rpm && !hobetaFile ? fileName : hobName.substring(0, 10), ext, addr); return null; }
+            const lkType = !hobetaFile && isLkdosPanel(panel) && lkdosType(fileName);
+            try { didaktikEditorAddFile(panel, data, (rpm && !hobetaFile) || lkType ? fileName : hobName.substring(0, 10), lkType || ext, addr); return null; }
             catch (err) { return `${fileName}: ${err.message}`; }
         }
         if (panel.fileType === 'dsk') {
@@ -5748,10 +5753,12 @@ export function initExplorer({ DSKLoader, Disassembler, SZXLoader, RZXLoader, Zi
                 const tooLarge = fileData.length > maxSize;
                 const sectors = Math.ceil(fileData.length / DidaktikLoader.SECTOR_SIZE);
                 const rpm = panel.parsedFile && panel.parsedFile.aerco && panel.parsedFile.info.rpm;
-                diskAddName.maxLength = rpm ? 12 : 10;
-                diskAddName.value = (rpm && !hobetaFile ? file.name : hobName).substring(0, rpm ? 12 : 10);
+                const lkType = !hobetaFile && isLkdosPanel(panel) && lkdosType(file.name);
+                const nameLength = rpm ? 12 : isLkdosPanel(panel) ? 9 : 10;
+                diskAddName.maxLength = nameLength;
+                diskAddName.value = ((rpm && !hobetaFile) || lkType ? file.name : hobName).substring(0, nameLength);
                 diskAddAddr.value = hobetaFile ? fmtAddr(hobetaFile.startAddress) : fmtAddr(0x8000);
-                diskAddExt.value = hobetaFile ? hobetaFile.ext : 'C';
+                diskAddExt.value = hobetaFile ? hobetaFile.ext : lkType || 'C';
                 diskAddFileInfo.textContent = `${fileData.length.toLocaleString()} bytes (${sectors} sector${sectors !== 1 ? 's' : ''}, ${free} free)` +
                     hobTag + (tooLarge ? ` — disk full` : '');
                 diskAddFileInfo.style.color = tooLarge ? 'var(--accent)' : '';

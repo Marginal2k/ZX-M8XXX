@@ -1273,7 +1273,7 @@ export function initInputSettings({
     });
 
     document.getElementById('btnNmiOliger').addEventListener('click', () => {
-        if (getSpectrum().triggerOligerNmi()) showMessage('SAFE, after its bells: 1-0 save the machine, Q-T the screen, C to BASIC, Enter goes on');
+        if (getSpectrum().triggerTsDiskNmi()) showMessage('SAFE, after its bells: 1-0 save the machine, Q-T the screen, C to BASIC, Enter goes on');
     });
 
     document.getElementById('btnLoadOligerRom').addEventListener('click', () => {
@@ -1300,6 +1300,7 @@ export function initInputSettings({
         const sp = getSpectrum();
         chkLarken.checked = !!sp.larkenEnabled;
         updateIfaceRomName('larken');
+        document.getElementById('btnNmiLarken').disabled = !sp._larkenOn;
         larkenStatus.textContent = !sp.profile.timexAy ? 'TC2068 only'
             : !romData['larken-l3.rom'] ? '(larken-l3.rom required)'
             : sp._larkenOn ? (sp.larken.onOligerBoard ? 'O3, Oliger disk board; other disks off' : 'the other disk interfaces are off meanwhile')
@@ -1337,6 +1338,10 @@ export function initInputSettings({
         } else {
             showMessage(chkLarken.checked ? 'Larken disk interface on (machine reset)' : 'Larken disk interface off');
         }
+    });
+
+    document.getElementById('btnNmiLarken').addEventListener('click', () => {
+        if (getSpectrum().triggerTsDiskNmi()) showMessage('LKDOS, after its beep: 1-5 save the memory, S the screen, D as AUTOSTART, A stops into BASIC, Enter goes on');
     });
 
     document.getElementById('btnLoadLarkenRom').addEventListener('click', () => {

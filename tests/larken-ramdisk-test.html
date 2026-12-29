@@ -148,31 +148,40 @@
                 await load('mine.C1', true, 500);
                 assert(differ() === 0 && /0 OK/.test(screenText(sp)), 'and LOAD brings it back', differ() + ' ' + shown());
 
-                section('the RAM disk');
-                await boot();
-                await drive(4); await cat();
-                const before = shown();
-                assert(!/RAM-DISK/.test(before), 'not formatted: no catalogue', before);
-                await boot();
-                await drive(4); await format(8);
-                assert(/0 OK/.test(screenText(sp)), 'GOTO 4, FORMAT "8": all right', shown());
-                await cat();
-                assert(/RAM-DISK/.test(screenText(sp)), 'CAT reads it', shown());
-                await boot();
-                assert(/Timex Computer Corp/.test(screenText(sp)) || !sp.larken.active, 'the machine still starts with all eight chips in use', shown());
-                poke(); await program();
-                await drive(4);
-                await dos(); await type('s"ram.B1"'); await enter(200);
-                await dos(); await type('s"ram.C1"'); await extended(['i']); await type('40960,12000'); await enter(200);
-                assert(/0 OK/.test(screenText(sp)), 'SAVE of a program and of 12000 bytes', shown());
-                await dos(); await extended(['SYM', 'r']); await type('""'); await enter(900);
-                assert(/0 OK/.test(screenText(sp)), 'VERIFY finds the sums right', shown());
-                await boot();
-                await drive(4); await load('ram.B1', false, 100); await type('r'); await enter(60);
-                assert(/RAMDISKOK/.test(screenText(sp)), 'after a reset the program is still there', shown());
-                await boot();
-                await drive(4); await load('ram.C1', true, 200);
-                assert(differ() === 0, 'and so are the bytes', differ() + ' ' + shown());
+                // O3 talks to the Oliger's disk board; the RAM disk is a board of its own
+                const o3 = await fetch('../headless/larken/lkdos-o3.rom'), l3 = await fetch('../roms/larken-l3.rom');
+                const roms = [['O3', o3.ok && new Uint8Array(await o3.arrayBuffer())], ['L3', new Uint8Array(await l3.arrayBuffer())]];
+                for (const [which, bytes] of roms) {
+                    section('the RAM disk, LKDOS ' + which);
+                    if (!bytes) { skip('headless/larken/lkdos-o3.rom not present'); continue; }
+                    sp.larken.loadRom(bytes);
+                    sp.larken.ramDisk.select(0);
+                    ram.data.fill(0xFF);
+                    await boot();
+                    await drive(4); await cat();
+                    const before = shown();
+                    assert(!/RAM-DISK/.test(before), 'not formatted: no catalogue', before);
+                    await boot();
+                    await drive(4); await format(8);
+                    assert(/0 OK/.test(screenText(sp)), 'GOTO 4, FORMAT "8": all right', shown());
+                    await cat();
+                    assert(/RAM-DISK/.test(screenText(sp)), 'CAT reads it', shown());
+                    await boot();
+                    assert(/Timex Computer Corp/.test(screenText(sp)) || !sp.larken.active, 'the machine still starts with all eight chips in use', shown());
+                    poke(); await program();
+                    await drive(4);
+                    await dos(); await type('s"ram.B1"'); await enter(200);
+                    await dos(); await type('s"ram.C1"'); await extended(['i']); await type('40960,12000'); await enter(200);
+                    assert(/0 OK/.test(screenText(sp)), 'SAVE of a program and of 12000 bytes', shown());
+                    await dos(); await extended(['SYM', 'r']); await type('""'); await enter(900);
+                    assert(/0 OK/.test(screenText(sp)), 'VERIFY finds the sums right', shown());
+                    await boot();
+                    await drive(4); await load('ram.B1', false, 100); await type('r'); await enter(60);
+                    assert(/RAMDISKOK/.test(screenText(sp)), 'after a reset the program is still there', shown());
+                    await boot();
+                    await drive(4); await load('ram.C1', true, 200);
+                    assert(differ() === 0, 'and so are the bytes', differ() + ' ' + shown());
+                }
                 await wait(700);
                 const text = localStorage.getItem(KEY), back = new LarkenRamDisk();
                 back.fromText(text || '');

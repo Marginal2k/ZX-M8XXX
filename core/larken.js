@@ -120,6 +120,7 @@ export class Larken {
         this.board = larkenDiskBoard;
         this.ram = new Uint8Array(8192);
         this.active = false;
+        this.nmiPending = false;                // the button, until LKDOS is out of the way
         this.fdc = new Wd1770({ drives: 4 });
         this.ramDisk = new LarkenRamDisk();
         /** Is the CPU reading data now (not fetching, not a debugger looking)? */
@@ -139,6 +140,7 @@ export class Larken {
     /** The cartridge's RAM keeps its contents: LKDOS clears it itself */
     reset(active = false) {
         this.active = active;
+        this.nmiPending = false;
         this.fdc.reset();
         this.ramDisk.select(0);
     }
