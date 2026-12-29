@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Larken RAM Disk Tests</title>
+    <style>
+        body { font-family: monospace; background: #1e1e2e; color: #cdd6f4; padding: 16px; }
+        #summary { margin: 8px 0 16px; font-size: 15px; }
+        .pass { color: #a6e3a1; }
+        .fail { color: #f38ba8; }
+        .skip { color: #f9e2af; }
+        .section { color: #89b4fa; font-weight: bold; margin-top: 12px; }
+        #log div { white-space: pre; }
+        iframe { width: 1000px; height: 500px; border: 1px solid #444; margin-top: 16px; }
+    </style>
+</head>
+<body>
+    <h2>Larken RAM Disk Tests</h2>
+    <div id="summary">running…</div>
+    <div id="log"></div>
+    <iframe id="app"></iframe>
+
+    <script type="module">
+        // Larken's RAM disk (port 7, the DOCK bank) and the Disk tab's blank LKDOS
+        // disk. The FORMAT program has larken-format-test.html to itself: it is slow.
+        import { Larken, LarkenRamDisk } from '../core/larken.js';
+        import { LarkenLoader } from '../core/loaders/disk-larken.js';
+        import { lkdosKeys, screenText } from './larken-util.js';
+
+        const TEST_VERSION = '0.1.0';
+        const logEl = document.getElementById('log');
+        const summaryEl = document.getElementById('summary');
+        let passed = 0, failed = 0, skipped = 0;
+        function log(msg, cls = '') {
+            const d = document.createElement('div'); d.className = cls; d.textContent = msg; logEl.appendChild(d);
+        }
+        function section(name) { log('\n ' + name + ' ', 'section'); }
+        // Until the end the summary keeps changing (all-tests.html takes a
+        // summary that holds still for a second as the result)
+        let finished = false, beat = 0;
+        setInterval(() => { if (!finished) render(); }, 300);
+        function render() {
+            if (!finished) {
+                summaryEl.textContent = `running… pass ${passed}, fail ${failed} (${++beat})`;
+                return;
+            }
+            summaryEl.innerHTML = `v${TEST_VERSION} | <span class="pass">Pass: ${passed}</span> | ` +
+                `<span class="fail">Fail: ${failed}</span> | Total: ${passed + failed}` +
+                (skipped ? ` | Skipped: ${skipped}` : '');
+        }
+        function assert(cond, name, detail = '') {
+            if (cond) { passed++; log('  ' + name, 'pass'); }
+            else { failed++; log('  ' + name + (detail ? ': ' + detail : ''), 'fail'); }
+            render();
+        }
+        function skip(name) { skipped++; log('  (skipped) ' + name, 'skip'); render(); }
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        async function until(fn, tries = 400, gap = 25) {
+            for (let i = 0; i < tries; i++) {
+                try { const v = fn(); if (v) return v; } catch (e) {}
+                await wait(gap);
+            }
+            return null;
+        }
+
+        const BLOCK = 5120, KEY = 'zxm8_larkenram';
+        const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+        function units() {
+            section('the RAM disk board');
+            const l = new Larken(), r = l.ramDisk;
+            const at = (n) => r.dock[4 + (n >> 13)];
+            assert(r.dock.slice(0, 4).every(c => c === null) && !at(0).writable && at(0).data[0] === 0xFF,
+                'the DOCK bank\'s $8000-$FFFF only; protected at power-up, and looks empty');
+            const seen = new Set();
+            for (let n = 0; n < 8; n++) {
+                l.portOut(n & 7, 0x40 | n);
+                for (let i = 0; i < 0x8000; i += 0x2000) at(i).data[5] = n * 4 + (i >> 13);
+                seen.add(at(0).data.byteOffset);
+            }
+            let kept = true;
+            for (let n = 0; n < 8; n++) {
+                l.portOut(7, n);
+                for (let i = 0; i < 0x8000; i += 0x2000) kept = kept && at(i).data[5] === n * 4 + (i >> 13) && !at(i).writable;
+            }
+            assert(seen.size === 8 && kept, 'ports 0-7: eight chips of 32K, bit 6 opens one for writing');
+            let told = 0;
+            r.onChange = () => told++;
+            l.portOut(7, 3); l.portOut(7, 0x43); l.portOut(7, 0);
+            assert(told === 1, 'closing a chip that was open says that it may have changed', String(told));
+            const text = r.toText(), other = new LarkenRamDisk();
+            other.fromText(text);
+            assert(same(other.data, r.data), 'the contents survive being kept as text');
+            assert(new LarkenRamDisk().toText() === ',,,,,,,', 'a disk never used takes no room');
+            l.portOut(7, 0x45); l.reset();
+            assert(!at(0).writable && at(0).data[5] === 0, 'a reset selects chip 0, protected');
+
+            section('the blank disk');
+            for (const [tracks, sides] of [[40, 2], [80, 2], [40, 1]]) {
+                const d = LarkenLoader.createBlank('MINE', { tracks, sides }), g = LarkenLoader.geometry(d);
+                assert(d.length === tracks * sides * BLOCK && g && g.tracks === tracks && g.sides === sides && LarkenLoader.diskName(d) === 'MINE' && !LarkenLoader.listFiles(d).length,
+                    `${tracks} x ${sides}: known as LKDOS's, empty`, JSON.stringify(g));
+            }
+        }
+
+        async function runTests() {
+            units();
+            const frame = document.getElementById('app');
+            frame.src = '../index.html';
+            const zx = await until(() => frame.contentWindow.zxDebug, 400, 50);
+            if (!zx) { assert(false, 'app came up'); return; }
+            const sp = frame.contentWindow.spectrum;
+            const FLAGS = ['opusEnabled', 'plusDEnabled', 'discipleEnabled', 'if1Enabled', 'didaktikEnabled',
+                'fdd3000Enabled', 'kempdiscEnabled', 'divmmcEnabled', 'betaDiskEnabled', 'oligerEnabled', 'larkenEnabled'];
+            const was = FLAGS.map(f => sp[f]);
+            const stored = localStorage.getItem(KEY);
+            const only = (...on) => { for (const f of FLAGS) sp[f] = on.includes(f); sp.updateBetaDiskPagingFlag(); };
+            const insert = async (bytes, name, drive = 0) => { await sp.loadFile(new File([bytes], name), drive); zx.pause(); };
+            const floppy = (d) => sp.larken.fdc.drives[d].disk;
+            const ram = sp.larken.ramDisk;
+            try {
+                let up = true;
+                try { await zx.ready({ machine: 'tc2068' }); } catch (e) { up = false; }
+                const rom = await fetch('../roms/larken-l3.rom');
+                if (!up || sp.machineType !== 'tc2068' || !rom.ok) { skip('the TC2068 ROM or roms/larken-l3.rom is not present'); return; }
+                zx.pause();
+                sp.larken.loadRom(new Uint8Array(await rom.arrayBuffer()));
+                only();
+                assert(sp.memory.timexDock === null, 'with the Larken off there is nothing in the DOCK bank');
+                only('larkenEnabled');
+                ram.data.fill(0xFF);
+                const { type, press, extended, enter, boot, dos, cat, load, shown } = lkdosKeys(zx, sp);
+                const drive = async (n) => { await dos(); await type('g' + n); await enter(50); };      // GOTO n
+                const format = async (n) => { await dos(); await extended(['SYM', '0']); await type(`"${n}",`); await enter(50);
+                    for (let i = 0; i < 40 && !/0 OK|rror/.test(screenText(sp)); i++) await zx.runFrames(50);
+                };
+                const program = async () => { await type('10p"RAMDISKOK"'); await enter(30); };
+                const poke = () => { for (let i = 0; i < 12000; i++) sp.memory.write(0xA000 + i, (i * 11 + (i >> 7)) & 0xFF); };
+                const differ = () => { let n = 0; for (let i = 0; i < 12000; i++) if (sp.memory.peek(0xA000 + i) !== ((i * 11 + (i >> 7)) & 0xFF)) n++; return n; };
+
+                section('a blank disk from the Disk tab');
+                await insert(LarkenLoader.createBlank(), 'blank.img');
+                await boot(); poke();
+                await dos(); await type('s"mine.C1"'); await extended(['i']); await type('40960,12000'); await enter(900);
+                const f = LarkenLoader.listFiles(floppy(0).data)[0];
+                assert(/0 OK/.test(screenText(sp)) && f && f.length === 12000 && f.blocks.join() === '1,2,3', 'SAVE puts a file on it', JSON.stringify(f) + shown());
+                await boot();
+                await load('mine.C1', true, 500);
+                assert(differ() === 0 && /0 OK/.test(screenText(sp)), 'and LOAD brings it back', differ() + ' ' + shown());
+
+                section('the RAM disk');
+                await boot();
+                await drive(4); await cat();
+                const before = shown();
+                assert(!/RAM-DISK/.test(before), 'not formatted: no catalogue', before);
+                await boot();
+                await drive(4); await format(8);
+                assert(/0 OK/.test(screenText(sp)), 'GOTO 4, FORMAT "8": all right', shown());
+                await cat();
+                assert(/RAM-DISK/.test(screenText(sp)), 'CAT reads it', shown());
+                await boot();
+                assert(/Timex Computer Corp/.test(screenText(sp)) || !sp.larken.active, 'the machine still starts with all eight chips in use', shown());
+                poke(); await program();
+                await drive(4);
+                await dos(); await type('s"ram.B1"'); await enter(200);
+                await dos(); await type('s"ram.C1"'); await extended(['i']); await type('40960,12000'); await enter(200);
+                assert(/0 OK/.test(screenText(sp)), 'SAVE of a program and of 12000 bytes', shown());
+                await dos(); await extended(['SYM', 'r']); await type('""'); await enter(900);
+                assert(/0 OK/.test(screenText(sp)), 'VERIFY finds the sums right', shown());
+                await boot();
+                await drive(4); await load('ram.B1', false, 100); await type('r'); await enter(60);
+                assert(/RAMDISKOK/.test(screenText(sp)), 'after a reset the program is still there', shown());
+                await boot();
+                await drive(4); await load('ram.C1', true, 200);
+                assert(differ() === 0, 'and so are the bytes', differ() + ' ' + shown());
+                await wait(700);
+                const text = localStorage.getItem(KEY), back = new LarkenRamDisk();
+                back.fromText(text || '');
+                assert(same(back.data, ram.data), 'the browser keeps it for the next session', String(text && text.length));
+
+                sp.reset();
+                sp.ula.keyDown('j'); await zx.runFrames(60); sp.ula.keyUp('j');
+                await zx.runFrames(300);
+                assert(sp.larken.ram[3] === 128, 'reset with J held: the RAM disk is the drive', String(sp.larken.ram[3]));
+                await press(['Enter']); await cat();
+                assert(/ram.B1/.test(screenText(sp)), 'and CAT lists it', shown());
+                const cart = new Array(8).fill(null);
+                sp.timexCartridge = { dock: cart, exrom: [], name: 'x' };
+                sp._applyTimexCartridge();
+                assert(sp.memory.timexDock === cart, 'a DCK cartridge goes before it');
+                sp.timexCartridge = null;
+                only();
+                assert(sp.memory.timexDock === null, 'and it goes with the interface');
+                only('larkenEnabled');
+
+            } finally {
+                for (let d = 0; d < 4; d++) sp.larken.fdc.ejectDisk(d);
+                FLAGS.forEach((f, i) => { sp[f] = was[i]; });
+                sp.updateBetaDiskPagingFlag();
+                ram.onChange = null;
+                await wait(600);                    // a save on its way would come after this
+                if (stored === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, stored);
+            }
+        }
+
+        (async () => {
+            try {
+                await runTests();
+            } catch (e) {
+                assert(false, 'suite threw', e && e.stack || String(e));
+            }
+            finished = true;
+            render();
+        })();
+    </script>
+</body>
+</html>

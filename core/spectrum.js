@@ -178,6 +178,16 @@ import { Nvram24c16 } from './nvram.js';
             this.larkenEnabled = storageGet('zxm8_larken') === 'true';
             this._larkenOn = false;
             this.larken.isDataRead = this.oliger.isDataRead;
+            try { this.larken.ramDisk.fromText(storageGet('zxm8_larkenram') || ''); } catch (e) { /* none kept */ }
+            let ramDiskTimer = null;
+            this.larken.ramDisk.onChange = () => {
+                clearTimeout(ramDiskTimer);
+                ramDiskTimer = setTimeout(() => {
+                    if (!storageSet('zxm8_larkenram', this.larken.ramDisk.toText())) {
+                        console.warn('Larken RAM disk: no room in the browser\'s storage, it will not be kept');
+                    }
+                }, 500);
+            };
             this.loadedLarkenDisks = [null, null, null, null];         // { name, data } per drive
             this.loadedLarkenDiskFiles = [null, null, null, null];     // the LKDOS catalogue
             // Whichever of the two is on, or null: they page alike, and every
@@ -5743,6 +5753,7 @@ import { Nvram24c16 } from './nvram.js';
                     m.opusActive = m.didaktikActive = false;
             }
             this.memory.tsDisk = tsDisk;
+            this._applyTimexCartridge();
             // Beta 48: an add-on Beta Disk (not the built-in one of a Pentagon or
             // Scorpion) set to a Beta 48 variant, with its ROM loaded. Never on an
             // HC-2000: a Beta 48 claims any port xxxxx111, which takes $07 and $87
@@ -7887,7 +7898,8 @@ import { Nvram24c16 } from './nvram.js';
 
         _applyTimexCartridge() {
             const c = this.profile.timexAy ? this.timexCartridge : null;
-            this.memory.timexDock = c ? c.dock : null;
+            // Larken's RAM disk is in the DOCK bank too; a cartridge goes first
+            this.memory.timexDock = c ? c.dock : this._larkenOn ? this.larken.ramDisk.dock : null;
             this.memory.timexExrom = c && c.exrom.some(Boolean) ? c.exrom : null;
         }
 

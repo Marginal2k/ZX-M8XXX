@@ -6,6 +6,7 @@ import { HcDiskLoader } from '../core/loaders/disk-hc.js';
 import { Fdd3000 } from '../core/fdd3000.js';
 import { KdosLoader } from '../core/loaders/disk-kdos.js';
 import { OligerLoader } from '../core/loaders/disk-oliger.js';
+import { LarkenLoader } from '../core/loaders/disk-larken.js';
 import { createDiskSet, setFiles } from './disk-set-ui.js';
 
 export function initFileLoader({
@@ -154,9 +155,8 @@ export function initFileLoader({
             return systems;
         }
         if (spectrum._larkenOn) {
-            // Alone too: the LKDOS cartridge covers the same addresses. No blank
-            // disk: LKDOS's FORMAT is a program on its system disk
-            systems.push({ id: 'larken', name: 'Larken', blankLabel: null, drives: 4, firstNumber: 0 });
+            // Alone too: the LKDOS cartridge covers the same addresses
+            systems.push({ id: 'larken', name: 'Larken', blankLabel: 'Blank LKDOS disk', drives: 4, firstNumber: 0 });
             return systems;
         }
         if (spectrum.profile.betaDiskDefault || (spectrum.betaDiskEnabled && spectrum.memory.hasTrdosRom()) ||
@@ -1066,6 +1066,8 @@ export function initFileLoader({
             result = spectrum.loadD80Image(DidaktikLoader.createBlankD80('BLANK'), '[blank]', driveIndex & 0x01);
         } else if (sys.id === 'oliger') {
             result = spectrum.loadOligerImage(OligerLoader.createBlank(), '[blank]', driveIndex);
+        } else if (sys.id === 'larken') {
+            result = spectrum.loadLarkenImage(LarkenLoader.createBlank(), '[blank]', driveIndex);
         }
         if (result) handleDiskOnlyInserted(result, '[blank]');
     });
