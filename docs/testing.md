@@ -496,7 +496,9 @@ With `roms/larken-l3.rom` and the TC2068 ROM it runs LKDOS itself: start, `CAT`,
 
 **The Aerco FD-68.** The units need no files: our loader's bytes against its source assembled on the spot, `Wd1797` (side by command bit, Not Ready, one DRQ edge a byte, 1024-byte sectors), the board's decoding and latch, and both kinds of disk made in the suite.
 
-With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B.
+With the TC2068 ROM it starts the loader with no disk, with a DOS disk, and with **a boot disk assembled in the suite**, which reads a track of side 1 and writes a sector by NMI. With `headless/docs/aerco-images/aerco-rpm.img` (not shipped) it starts RP/M and compares a file copied to drive B, then has RP/M copy a file that the Explorer's code wrote.
+
+The Explorer: add, delete, rename, reorder on both kinds of disk with no files needed, and whether an `.img` opens as Aerco's or as a +D disk.
 
 ## `tests/kempdisc-test.html`
 
