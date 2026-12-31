@@ -11128,7 +11128,15 @@ import { Nvram24c16 } from './nvram.js';
             const gsChanges = gs ? gs.changes : [];
             let gsIdx = 0, gsL = gs ? gs.startLevel[0] : 0, gsR = gs ? gs.startLevel[1] : 0;
             const GS_VOLUME = 1.0;
-            if (ay2 && extra.ay2Snapshot) ay2.importState(extra.ay2Snapshot);
+            // A snapshot takes a chip back to the start of the frame for the replay, but
+            // the selected register is the program's and the replay does not set it: left
+            // rolled back, an IN or OUT in the next frame would reach the wrong register.
+            const rewind = (chip, snapshot) => {
+                const selected = chip.selectedRegister;
+                chip.importState(snapshot);
+                chip.selectedRegister = selected;
+            };
+            if (ay2 && extra.ay2Snapshot) rewind(ay2, extra.ay2Snapshot);
             if (!this.enabled || (!this.workletNode && !this.scriptNode)) {
                 return;                 // (Spectrum._saaFlush gives the chip its writes)
             }
@@ -11138,7 +11146,7 @@ import { Nvram24c16 } from './nvram.js';
             // chip is only stepped here, so without this the whole frame would render
             // with the final register values (which destroys digitized speech).
             if (this.ay && aySnapshot) {
-                this.ay.importState(aySnapshot);
+                rewind(this.ay, aySnapshot);
             }
             let ayIdx = 0;
 

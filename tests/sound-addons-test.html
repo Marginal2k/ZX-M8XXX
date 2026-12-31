@@ -87,6 +87,34 @@
             assert(marked >= 1, 'writes to the second chip are replayed on it (chip-tagged)');
             sp.reset();
             assert(sp._aySel === 0 && sp.ay2.registers[0] === 0, 'reset: chip 0 selected, second AY cleared');
+            // With the speaker on, a frame ends by replaying the AY writes from
+            // snapshots of its start: the register a program selected in either
+            // chip must survive that, or its next OUT reaches another register
+            {
+                const wasAudio = sp.audio;
+                sp.audio = null;
+                const audio = sp.initAudio();
+                let samples = 0;
+                audio.enabled = true;
+                audio.scriptNode = {};                    // past the "no output node" return
+                audio._scriptWrite = (l) => { samples += l.length; };
+                // DI : LD BC,$FFFD : LD A,11 : OUT (C),A : JR $
+                [0xF3, 0x01, 0xFD, 0xFF, 0x3E, 11, 0xED, 0x79, 0x18, 0xFE].forEach((b, i) => sp.memory.write(0x8000 + i, b));
+                for (const [chip, select, name] of [[sp.ay, 0xFF, 'first'], [sp.ay2, 0xFE, 'second']]) {
+                    sp.portWrite(0xFFFD, select);
+                    sp.portWrite(0xFFFD, 0); sp.portWrite(0xBFFD, 0x21);
+                    samples = 0;
+                    sp.cpu.pc = 0x8000;
+                    zx.runFrames(1);
+                    const selected = chip.selectedRegister;
+                    sp.portWrite(0xBFFD, 0x5C);
+                    assert(samples > 0 && selected === 11 && chip.registers[11] === 0x5C && chip.registers[0] === 0x21,
+                        `speaker on: the register selected in the ${name} chip is still selected in the next frame`,
+                        `samples ${samples}, selected ${selected}, R11 $${chip.registers[11].toString(16)}, R0 $${chip.registers[0].toString(16)}`);
+                }
+                sp.audio = wasAudio;
+                sp.reset();
+            }
 
             section('DACs');
             sp.setDac('covox', 0xFB);

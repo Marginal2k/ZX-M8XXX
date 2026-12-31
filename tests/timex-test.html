@@ -349,6 +349,30 @@
             assert(k1 === 0xFF && k2 === (0xFF & ~0x04), 'Timex joystick 2: left on A9',
                 [k1, k2].map(v => v.toString(16)).join(' '));
             assert(kemp === 0xFF, 'a Timex joystick does not show on the Kempston port', kemp.toString(16));
+            // With the speaker on, a frame ends by replaying its AY writes from a
+            // snapshot of its start. The register the program selected must survive
+            // that: a joystick read split by the frame's end got another register.
+            {
+                const c = sp.cpu, saved = { pc: c.pc, iff1: c.iff1, iff2: c.iff2, audio: sp.audio };
+                sp.audio = null;
+                const audio = sp.initAudio();
+                let samples = 0;
+                audio.enabled = true;
+                audio.scriptNode = {};                    // past the "no output node" return
+                audio._scriptWrite = (l) => { samples += l.length; };
+                sp.portWrite(0x00F5, 0); sp.portWrite(0x00F6, 0x21);
+                // DI : LD A,14 : OUT ($F5),A : JR $
+                [0xF3, 0x3E, 0x0E, 0xD3, 0xF5, 0x18, 0xFE].forEach((b, i) => sp.memory.write(0x8000 + i, b));
+                c.pc = 0x8000;
+                zx.runFrames(1);
+                const selected = sp.ay.selectedRegister;
+                sp.portWrite(0x00F6, 0x5C);
+                assert(samples > 0 && selected === 14 && sp.ay.registers[14] === 0x5C && sp.ay.registers[0] === 0x21,
+                    'speaker on: the AY register selected in one frame is still selected in the next',
+                    `samples ${samples}, selected ${selected}, R14 $${sp.ay.registers[14].toString(16)}, R0 $${sp.ay.registers[0].toString(16)}`);
+                sp.audio = saved.audio;
+                c.pc = saved.pc; c.iff1 = saved.iff1; c.iff2 = saved.iff2;
+            }
             // DCK cartridge
             if (await ok('../headless/timex/dk-spectrum.dck')) {
                 const dck = new Uint8Array(await (await fetch('../headless/timex/dk-spectrum.dck')).arrayBuffer());
